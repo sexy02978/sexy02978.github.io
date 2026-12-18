@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>BLUE WIRE DANMAKU - 5 STAGES SCORE ATTACK</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            height: 100dvh;
+            background-color: #00040a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            position: fixed;
+            inset: 0;
+            color: #00d8ff;
+            font-family: 'Courier New', Courier, monospace;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        canvas {
+            display: block;
+            border: 2px solid #0088ff;
+            box-shadow: 0 0 20px rgba(0, 136, 255, 0.5);
+            max-width: 96vw;
+            max-height: 82dvh;
+            background-color: #00040a;
+            touch-action: none;
+        }
+        .hud-wrapper {
+            width: 540px;
+            max-width: 96vw;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            margin-bottom: 6px;
+            font-weight: bold;
+            text-shadow: 0 0 8px #00aaff;
+            pointer-events: none;
+        }
+        .hud-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .hud-row-top {
+            font-size: 0.98em;
+            color: #80f5ff;
+        }
+        .hud-row-sub {
+            font-size: 0.88em;
+            color: #00ccff;
+            border-top: 1px solid #003b99;
+            padding-top: 3px;
+        }
+    </style>
+</head>
+<body>
+    <div class="hud-wrapper">
+        <div class="hud-row hud-row-top">
+            <div>SCORE: <span id="scoreDisplay">000000</span></div>
+            <div>STAGE: <span id="stageDisplay">1/5</span></div>
+            <div>SHIELD: <span id="lifeDisplay">■■■□□</span></div>
+        </div>
+        <div class="hud-row hud-row-sub">
+            <div>POWER: <span id="powerDisplay">LV.1</span></div>
+            <div>OPTION: <span id="optionDisplay">LV.0 (0)</span></div>
+        </div>
+    </div>
+    <canvas id="gameCanvas" width="540" height="720"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const scoreDisplay = document.getElementById("scoreDisplay");
+const stageDisplay = document.getElementById("stageDisplay");
+const powerDisplay = document.getElementById("powerDisplay");
+const optionDisplay = document.getElementById("optionDisplay");
+const lifeDisplay = document.getElementById("lifeDisplay");
+
+const MAX_STAGES = 5;
+const STAGE_DURATION_SEC = 120; // ボス到達までの時間：120秒（2分）
+const OPTION_INTERVAL_SEC = 30; // オプションアイテム出現間隔：30秒
+const INITIAL_SHIELDS = 3;      // 各ステージ開始時のシールド数
+const MAX_SHIELDS = 5;          // ＋カプセルによる最大シールド数
+const SPREAD_STEP_DEG = 9.5;    // ワイドショットの等間隔角度（9.5°ピッチ：9.5°, 19°, 28.5°, 38°）
+
+// --- ブルー系のカラーパレット ---
+const BLUE = {
+    bright: "#80f5ff",   // アイスブルー（自機・コア・ハイライト）
+    cyan:   "#00ccff",   // シアンブルー（自弾・UI枠・ボス中核）
+    mid:    "#0077ff",   // ネオンブルー（敵機・通常弾）
+    deep:   "#003b99",   // ディープブルー（HPバー枠・装飾）
+    dim:    "#001a44"    // ネイビーブルー（背景グリッド）
+};
+
+// --- サウンドエンジン（Web Audio API） ---
+let audioCtx = null;
+function initAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+}
+
+function playTone(freqStart, freqEnd, type, duration, vol = 0.06) {
+    if (!audioCtx) return;
+    try {
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freqStart, now);
+        if (freqEnd !== freqStart) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), now + duration);
+        }
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + duration);
+    } catch (e) {}
+}
+
+function playPowerUpSound() {
+    if (!audioCtx) return;
+    const notes = [440, 554, 659, 880, 1108];
+    notes.forEach((f, idx) => {
+        setTimeout(() => playTone(f, f * 1.05, "square", 0.07, 0.055), idx * 38);
+    });
+}
+
+function playOptionSound() {
+    if (!audioCtx) return;
+    const notes = [523, 659, 784, 1046, 1318];
+    notes.forEach((f, idx) => {
+        setTimeout(() => playTone(f, f * 1.08, "triangle", 0.08, 0.065), idx * 42);
+    });
+}
+
+// --- ゲーム状態管理 ---
+let gameState = "START"; // START, PLAYING, STAGE_CLEAR, GAMEOVER
+let score = 0;
+let highScore = 0;
+let stage = 1;
+let lives = INITIAL_SHIELDS;
+let isRunCompleted = false;
+let invulnerableTimer = 0;
+let stageClearTimer = 0;
+let lastTime = 0;
+let bgOffset = 0;
+
+// --- 入力（Pointer Eventsで単一指ロック＆枠線ズレ防止） ---
+let isTouching = false;
+let activePointerId = null;
+let targetX = canvas.width / 2;
+let targetY = canvas.height - 110;
+const TOUCH_OFFSET_Y = 45;
+
+function updatePointer(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const innerLeft = rect.left + canvas.clientLeft;
+    const innerTop = rect.top + canvas.clientTop;
+    const innerWidth = canvas.clientWidth || rect.width;
+    const innerHeight = canvas.clientHeight || rect.height;
+
+    const scaleX = canvas.width / innerWidth;
+    const scaleY = canvas.height / innerHeight;
+
+    targetX = (clientX - innerLeft) * scaleX;
+    targetY = (clientY - innerTop) * scaleY - TOUCH_OFFSET_Y;
+    targetX = Math.max(20, Math.min(canvas.width - 20, targetX));
+    targetY = Math.max(40, Math.min(canvas.height - 25, targetY));
+}
+
+canvas.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    initAudio();
+    if (activePointerId !== null && activePointerId !== e.pointerId) return;
+
+    activePointerId = e.pointerId;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+
+    if (gameState === "START" || gameState === "GAMEOVER") {
+        startNewGame();
+        isTouching = true;
+        updatePointer(e.clientX, e.clientY);
+        return;
+    }
+    isTouching = true;
+    updatePointer(e.clientX, e.clientY);
+});
+
+canvas.addEventListener("pointermove", e => {
+    if (!isTouching || e.pointerId !== activePointerId) return;
+    e.preventDefault();
+    updatePointer(e.clientX, e.clientY);
+});
+
+function releasePointer(e) {
+    if (e.pointerId !== activePointerId) return;
+    isTouching = false;
+    activePointerId = null;
+}
+
+canvas.addEventListener("pointerup", releasePointer);
+canvas.addEventListener("pointercancel", releasePointer);
+
+// --- エンティティ配列 ---
+const player = {
+    x: canvas.width / 2,
+    y: canvas.height - 110,
+    hitboxRadius: 4,
+    shootCooldown: 0,
+    powerLevel: 1,   // 1: 初期(正面2連), 2: 中央1列+V(9.5°/19°), 3: 正面2列+V(9.5°/19°), 4: +28.5°, 5(MAX): +38°
+    optionLevel: 0   // 0: なし, 1〜4: 追尾1〜4機(正面2連)
+};
+
+// 自機の移動軌跡履歴（オプション追尾用）
+let playerHistory = [];
+const TRAIL_STEP_DIST = 4;
+const OPTION_DELAY_1 = 9;
+const OPTION_DELAY_2 = 18;
+const OPTION_DELAY_3 = 27;
+const OPTION_DELAY_4 = 36;
+
+let optionPods = [
+    { x: canvas.width / 2, y: canvas.height - 75, rot: 0 },
+    { x: canvas.width / 2, y: canvas.height - 45, rot: 0 },
+    { x: canvas.width / 2, y: canvas.height - 15, rot: 0 },
+    { x: canvas.width / 2, y: canvas.height + 15, rot: 0 }
+];
+
+let playerBullets = [];
+let enemyBullets = [];
+let enemies = [];
+let items = [];
+let particles = [];
+let boss = null;
+let stageElapsedSec = 0;
+let optionTimerSec = 0;
+let waveStep = 0;
+let nextFormationId = 1;
+let formations = {};
+let bannerTimer = 0;
+let bannerText = "";
+
+function resetPlayerTrail() {
+    playerHistory = [];
+    for (let i = 0; i <= OPTION_DELAY_4 + 6; i++) {
+        playerHistory.push({
+            x: player.x,
+            y: Math.min(canvas.height - 10, player.y + i * TRAIL_STEP_DIST)
+        });
+    }
+    optionPods[0].x = playerHistory[OPTION_DELAY_1].x;
+    optionPods[0].y = playerHistory[OPTION_DELAY_1].y;
+    optionPods[1].x = playerHistory[OPTION_DELAY_2].x;
+    optionPods[1].y = playerHistory[OPTION_DELAY_2].y;
+    optionPods[2].x = playerHistory[OPTION_DELAY_3].x;
+    optionPods[2].y = playerHistory[OPTION_DELAY_3].y;
+    optionPods[3].x = playerHistory[OPTION_DELAY_4].x;
+    optionPods[3].y = playerHistory[OPTION_DELAY_4].y;
+}
+
+function updateHUD() {
+    scoreDisplay.innerText = Math.floor(score).toString().padStart(6, "0");
+    stageDisplay.innerText = `${stage}/${MAX_STAGES}`;
+
+    const powerLabels = {
+        1: "LV.1",
+        2: "LV.2 (V+1)",
+        3: "LV.3 (V+2)",
+        4: "LV.4 (V+2+28.5°)",
+        5: "MAX (V+2+38°)"
+    };
+    powerDisplay.innerText = powerLabels[player.powerLevel] || "LV.1";
+
+    const optionLabels = {
+        0: "LV.0 (0)",
+        1: "LV.1 (1)",
+        2: "LV.2 (2)",
+        3: "LV.3 (3)",
+        4: "MAX (4)"
+    };
+    optionDisplay.innerText = optionLabels[player.optionLevel] || "LV.0 (0)";
+
+    lifeDisplay.innerText = "■".repeat(Math.max(0, lives)) + "□".repeat(Math.max(0, MAX_SHIELDS - lives));
+}
+
+function showBanner(text) {
+    bannerText = text;
+    bannerTimer = 85;
+}
+
+function startNewGame() {
+    score = 0;
+    stage = 1;
+    lives = INITIAL_SHIELDS;
+    isRunCompleted = false;
+    player.powerLevel = 1;
+    player.optionLevel = 0;
+    player.x = canvas.width / 2;
+    player.y = canvas.height - 110;
+    targetX = player.x;
+    targetY = player.y;
+    resetPlayerTrail();
+    invulnerableTimer = 60;
+    startStage(stage);
+    updateHUD();
+    gameState = "PLAYING";
+    playTone(330, 660, "square", 0.2, 0.08);
+}
+
+function startStage(stg) {
+    lives = INITIAL_SHIELDS;
+    playerBullets = [];
+    enemyBullets = [];
+    enemies = [];
+    items = [];
+    boss = null;
+    stageElapsedSec = 0;
+    optionTimerSec = 0;
+    waveStep = 0;
+    formations = {};
+    bannerTimer = 0;
+    updateHUD();
+}
+
+// --- 破壊ワイヤーフレーム破片 ---
+function spawnExplosion(x, y, count = 12, color = BLUE.cyan) {
+    for (let i = 0; i < count; i++) {
+        const ang = (Math.PI * 2 / count) * i + Math.random() * 0.4;
+        const spd = 2 + Math.random() * 5;
+        particles.push({
+            x, y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            size: 6 + Math.random() * 10,
+            rot: Math.random() * Math.PI,
+            rv: (Math.random() - 0.5) * 0.25,
+            life: 1.0,
+            decay: 0.025 + Math.random() * 0.02,
+            color
+        });
+    }
+}
+
+// --- 雑魚敵の生成（HP2倍） ---
+function spawnEnemy(x, y, type, formationId = null) {
+    const configs = {
+        scout:       { vy: 2.3 + stage * 0.13, hp: (3 + stage) * 2,      radius: 18, fireDelay: 32 },
+        heavy:       { vy: 1.35 + stage * 0.07, hp: (11 + stage * 3) * 2, radius: 26, fireDelay: 42 },
+        interceptor: { vy: 2.8 + stage * 0.15, hp: (4 + stage) * 2,      radius: 19, fireDelay: 26 },
+        spreader:    { vy: 1.65 + stage * 0.09, hp: (9 + stage * 2) * 2,  radius: 23, fireDelay: 38 }
+    };
+    const cfg = configs[type] || configs.scout;
+    if (formationId !== null) {
+        if (!formations[formationId]) formations[formationId] = { remaining: 0 };
+        formations[formationId].remaining++;
+    }
+    enemies.push({
+        x, y,
+        baseX: x,
+        vx: 0,
+        vy: cfg.vy,
+        type,
+        hp: cfg.hp,
+        maxHp: cfg.hp,
+        radius: cfg.radius,
+        rot: 0,
+        age: 0,
+        formationId,
+        fireTimer: cfg.fireDelay + Math.random() * 18
+    });
+}
+
+// --- 編隊パターンヘルパー ---
+function createFormationId() {
+    return nextFormationId++;
+}
+
+function spawnLineFormation(count, type, reverse = false) {
+    const fid = createFormationId();
+    const margin = 65;
+    const span = canvas.width - margin * 2;
+    for (let i = 0; i < count; i++) {
+        const ratio = count === 1 ? 0.5 : i / (count - 1);
+        const x = reverse ? (canvas.width - margin - span * ratio) : (margin + span * ratio);
+        spawnEnemy(x, -30 - i * 16, type, fid);
+    }
+}
+
+function spawnStreamFormation(x, count, type, sharedFid = null) {
+    const fid = sharedFid !== null ? sharedFid : createFormationId();
+    for (let i = 0; i < count; i++) {
+        spawnEnemy(x, -30 - i * 36, type, fid);
+    }
+}
+
+function spawnVFormation(type, sideType = "scout") {
+    const fid = createFormationId();
+    const cx = canvas.width / 2;
+    spawnEnemy(cx, -30, type, fid);
+    spawnEnemy(cx - 75, -65, sideType, fid);
+    spawnEnemy(cx + 75, -65, sideType, fid);
+    spawnEnemy(cx - 150, -100, sideType, fid);
+    spawnEnemy(cx + 150, -100, sideType, fid);
+}
+
+function spawnPairHeavy(type1, type2) {
+    const fid = createFormationId();
+    spawnEnemy(155, -30, type1, fid);
+    spawnEnemy(385, -30, type2, fid);
+}
+
+// --- 5種類のステージ固有ボス生成（HP2倍） ---
+const BOSS_PROFILES = {
+    1: { name: "OCTA-CORE",     hp: 420,  radius: 50, targetY: 145 },
+    2: { name: "TWIN-HELIX",    hp: 620,  radius: 54, targetY: 140 },
+    3: { name: "PRISM-ARRAY",   hp: 820,  radius: 58, targetY: 135 },
+    4: { name: "VORTEX-GEAR",   hp: 1040, radius: 62, targetY: 135 },
+    5: { name: "OMEGA-MATRIX",  hp: 1400, radius: 68, targetY: 130 }
+};
+
+function spawnBoss() {
+    const prof = BOSS_PROFILES[stage] || BOSS_PROFILES[5];
+    boss = {
+        stage,
+        name: prof.name,
+        x: canvas.width / 2,
+        y: -90,
+        targetY: prof.targetY,
+        hp: prof.hp,
+        maxHp: prof.hp,
+        radius: prof.radius,
+        rot: 0,
+        entered: false,
+        enterGraceTimer: 50,
+        moveTimer: 0,
+        timerA: 45,
+        timerB: 12,
+        timerC: 80,
+        spiralAngle: 0,
+        spiralAngle2: Math.PI
+    };
+    playTone(150, 420, "sawtooth", 0.35, 0.08);
+}
+
+// --- 弾幕発射ヘルパー ---
+function fireEnemyBullet(x, y, angle, speed, radius = 5, shape = "circle") {
+    enemyBullets.push({
+        x, y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        radius,
+        shape
+    });
+}
+
+// --- 約2分間（120秒）の道中ウェーブ進行タイムライン ---
+function updateStageWaves() {
+    const fastType = stage >= 2 ? "interceptor" : "scout";
+    const midType  = stage >= 3 ? "spreader" : "heavy";
+
+    const schedule = [
+        { t: 1.5,  fn: () => spawnLineFormation(5, "scout", false) },
+        { t: 7.0,  fn: () => spawnLineFormation(5, fastType, true) },
+        { t: 12.5, fn: () => { const f = createFormationId(); spawnStreamFormation(115, 3, "scout", f); spawnStreamFormation(425, 3, "scout", f); } },
+        { t: 18.0, fn: () => spawnPairHeavy("heavy", "heavy") },
+        { t: 23.5, fn: () => spawnVFormation(midType, "scout") },
+        { t: 29.5, fn: () => spawnLineFormation(6, fastType, false) },
+        { t: 35.0, fn: () => spawnPairHeavy(midType, midType) },
+        { t: 40.5, fn: () => spawnLineFormation(5, "scout", true) },
+        { t: 46.5, fn: () => { const f = createFormationId(); spawnEnemy(140, -30, "heavy", f); spawnEnemy(270, -55, fastType, f); spawnEnemy(400, -30, "heavy", f); } },
+        { t: 52.5, fn: () => spawnVFormation(fastType, "scout") },
+        { t: 58.0, fn: () => { const f = createFormationId(); spawnStreamFormation(100, 4, fastType, f); spawnStreamFormation(440, 4, fastType, f); } },
+        { t: 64.0, fn: () => spawnPairHeavy(midType, "heavy") },
+        { t: 69.5, fn: () => spawnLineFormation(6, "scout", false) },
+        { t: 75.0, fn: () => spawnVFormation("heavy", fastType) },
+        { t: 81.0, fn: () => { const f = createFormationId(); spawnEnemy(120, -30, midType, f); spawnEnemy(270, -45, midType, f); spawnEnemy(420, -30, midType, f); } },
+        { t: 87.0, fn: () => spawnLineFormation(6, fastType, true) },
+        { t: 93.0, fn: () => spawnVFormation(midType, fastType) },
+        { t: 99.0, fn: () => spawnPairHeavy("heavy", "heavy") },
+        { t: 105.0, fn: () => spawnLineFormation(6, fastType, false) },
+        { t: 110.5, fn: () => {
+            const f = createFormationId();
+            spawnEnemy(120, -30, midType, f);
+            spawnEnemy(270, -30, "heavy", f);
+            spawnEnemy(420, -30, midType, f);
+        }}
+    ];
+
+    if (waveStep < schedule.length && stageElapsedSec >= schedule[waveStep].t) {
+        schedule[waveStep].fn();
+        waveStep++;
+    }
+
+    if (stageElapsedSec >= STAGE_DURATION_SEC) {
+        enemies.forEach(e => { e.vy = 7.5; });
+        if (enemies.length === 0 || stageElapsedSec >= STAGE_DURATION_SEC + 2.2) {
+            enemies = [];
+            spawnBoss();
+        }
+    }
+}
+
+// --- ボス固有の攻撃パターン ---
+function updateBossBehavior(dt) {
+    boss.rot += (0.018 + stage * 0.004) * dt;
+
+    if (!boss.entered) {
+        boss.y += 2.3 * dt;
+        if (boss.y >= boss.targetY) {
+            boss.y = boss.targetY;
+            boss.entered = true;
+        }
+        return;
+    }
+
+    boss.moveTimer += dt;
+    if (boss.enterGraceTimer > 0) {
+        boss.enterGraceTimer -= dt;
+        return;
+    }
+
+    const s = boss.stage;
+    const speedScale = 1 + (s - 1) * 0.11;
+
+    if (s === 1) {
+        boss.x = canvas.width / 2 + Math.sin(boss.moveTimer * 0.024) * 130;
+
+        boss.timerA -= dt;
+        if (boss.timerA <= 0) {
+            boss.timerA = 68;
+            const ways = 28;
+            for (let i = 0; i < ways; i++) {
+                const ang = boss.rot + (Math.PI * 2 / ways) * i;
+                fireEnemyBullet(boss.x, boss.y, ang, 2.5, 5, "circle");
+            }
+            playTone(300, 220, "triangle", 0.08, 0.04);
+        }
+
+        boss.timerB -= dt;
+        if (boss.timerB <= 0) {
+            boss.timerB = 10;
+            boss.spiralAngle += 0.34;
+            const arms = 6;
+            for (let a = 0; a < arms; a++) {
+                const ang = boss.spiralAngle + (Math.PI * 2 / arms) * a;
+                fireEnemyBullet(boss.x, boss.y, ang, 2.9, 4.5, "diamond");
+            }
+        }
+    } else if (s === 2) {
+        boss.x = canvas.width / 2 + Math.sin(boss.moveTimer * 0.036) * 165;
+        boss.y = boss.targetY + Math.sin(boss.moveTimer * 0.072) * 22;
+
+        boss.timerA -= dt;
+        if (boss.timerA <= 0) {
+            boss.timerA = 75;
+            const aim = Math.atan2(player.y - boss.y, player.x - boss.x);
+            for (let i = -4; i <= 4; i++) {
+                fireEnemyBullet(boss.x, boss.y, aim + i * 0.13, 3.6, 5, "diamond");
+            }
+            playTone(360, 240, "triangle", 0.08, 0.04);
+        }
+
+        boss.timerB -= dt;
+        if (boss.timerB <= 0) {
+            boss.timerB = 9;
+            boss.spiralAngle += 0.28;
+            boss.spiralAngle2 -= 0.28;
+            for (let a = 0; a < 4; a++) {
+                const off = (Math.PI * 2 / 4) * a;
+                fireEnemyBullet(boss.x, boss.y, boss.spiralAngle + off, 3.0, 4.5, "circle");
+                fireEnemyBullet(boss.x, boss.y, boss.spiralAngle2 + off, 3.0, 4.5, "circle");
+            }
+        }
+    } else if (s === 3) {
+        boss.x = canvas.width / 2 + Math.sin(boss.moveTimer * 0.025) * 120;
+        const bitOffsetX = 78 + Math.sin(boss.moveTimer * 0.05) * 18;
+
+        boss.timerA -= dt;
+        if (boss.timerA <= 0) {
+            boss.timerA = 62;
+            const ways = 36;
+            for (let i = 0; i < ways; i++) {
+                const ang = boss.rot + (Math.PI * 2 / ways) * i;
+                fireEnemyBullet(boss.x, boss.y, ang, 2.8, 5, "circle");
+            }
+            playTone(320, 200, "triangle", 0.08, 0.04);
+        }
+
+        boss.timerB -= dt;
+        if (boss.timerB <= 0) {
+            boss.timerB = 26;
+            const aimL = Math.atan2(player.y - (boss.y + 15), player.x - (boss.x - bitOffsetX));
+            const aimR = Math.atan2(player.y - (boss.y + 15), player.x - (boss.x + bitOffsetX));
+            [-0.08, 0.08].forEach(spread => {
+                fireEnemyBullet(boss.x - bitOffsetX, boss.y + 15, aimL + spread, 3.8, 4.5, "diamond");
+                fireEnemyBullet(boss.x + bitOffsetX, boss.y + 15, aimR + spread, 3.8, 4.5, "diamond");
+            });
+        }
+    } else if (s === 4) {
+        boss.x = canvas.width / 2 + Math.sin(boss.moveTimer * 0.028) * 145;
+
+        boss.timerA -= dt;
+        if (boss.timerA <= 0) {
+            boss.timerA = 54;
+            const ways = 40;
+            for (let i = 0; i < ways; i++) {
+                const ang = boss.rot * 1.5 + (Math.PI * 2 / ways) * i;
+                const spd = (i % 2 === 0) ? 3.2 : 2.4;
+                fireEnemyBullet(boss.x, boss.y, ang, spd, 5, "circle");
+            }
+            playTone(280, 180, "sawtooth", 0.08, 0.035);
+        }
+
+        boss.timerB -= dt;
+        if (boss.timerB <= 0) {
+            boss.timerB = 7.5;
+            boss.spiralAngle += 0.31;
+            const arms = 8;
+            for (let a = 0; a < arms; a++) {
+                const ang = boss.spiralAngle + (Math.PI * 2 / arms) * a;
+                fireEnemyBullet(boss.x, boss.y, ang, 3.3, 4.5, "diamond");
+            }
+        }
+    } else {
+        const enraged = boss.hp < boss.maxHp * 0.5;
+        const moveFreq = enraged ? 0.038 : 0.026;
+        boss.x = canvas.width / 2 + Math.sin(boss.moveTimer * moveFreq) * 150;
+        boss.y = boss.targetY + Math.cos(boss.moveTimer * moveFreq * 1.5) * 18;
+
+        boss.timerA -= dt;
+        if (boss.timerA <= 0) {
+            boss.timerA = enraged ? 48 : 60;
+            const ways = enraged ? 48 : 36;
+            for (let i = 0; i < ways; i++) {
+                const ang = boss.rot + (Math.PI * 2 / ways) * i;
+                fireEnemyBullet(boss.x, boss.y, ang, 2.9 * speedScale, 5, "circle");
+            }
+            playTone(260, 140, "sawtooth", 0.09, 0.04);
+        }
+
+        boss.timerB -= dt;
+        if (boss.timerB <= 0) {
+            boss.timerB = enraged ? 6.5 : 8.5;
+            boss.spiralAngle += enraged ? 0.38 : 0.30;
+            const arms = enraged ? 10 : 8;
+            for (let a = 0; a < arms; a++) {
+                const ang = boss.spiralAngle + (Math.PI * 2 / arms) * a;
+                fireEnemyBullet(boss.x, boss.y, ang, 3.3, 4.5, "diamond");
+            }
+        }
+
+        boss.timerC -= dt;
+        if (boss.timerC <= 0) {
+            boss.timerC = enraged ? 32 : 46;
+            [-85, 85].forEach(ox => {
+                const aim = Math.atan2(player.y - boss.y, player.x - (boss.x + ox));
+                [-0.21, -0.07, 0.07, 0.21].forEach(spread => {
+                    fireEnemyBullet(boss.x + ox, boss.y, aim + spread, 4.0, 4.5, "diamond");
+                });
+            });
+        }
+    }
+}
+
+// --- 角度指定ワイド弾ヘルパー（9.5°等間隔） ---
+function pushSpreadPair(px, py, deg, speed = 15) {
+    const rad = deg * Math.PI / 180;
+    const vx = speed * Math.sin(rad);
+    const vy = speed * Math.cos(rad);
+    playerBullets.push({ x: px, y: py, vx: -vx, vy: -vy });
+    playerBullets.push({ x: px, y: py, vx:  vx, vy: -vy });
+}
+
+// --- 自機＆追尾オプションのショット発射 ---
+function firePlayerWeapons() {
+    const px = player.x;
+    const py = player.y - 16;
+
+    // 1. 自機メインショット（5段階：初期＋パワーアップ4段階、広がりは9.5°ピッチ等間隔）
+    if (player.powerLevel === 1) {
+        // 初期状態：正面2連
+        playerBullets.push({ x: px - 9, y: py, vx: 0, vy: -15 });
+        playerBullets.push({ x: px + 9, y: py, vx: 0, vy: -15 });
+    } else if (player.powerLevel === 2) {
+        // 1段階目パワーアップ：真ん中1列 ＋ V字2段階（9.5° / 19°）
+        playerBullets.push({ x: px, y: py - 4, vx: 0, vy: -15.5 });
+        pushSpreadPair(px - 8,  py,     SPREAD_STEP_DEG * 1, 15); // 9.5°
+        playerBullets[playerBullets.length - 1].x = px + 8;
+        pushSpreadPair(px - 14, py + 4, SPREAD_STEP_DEG * 2, 15); // 19.0°
+        playerBullets[playerBullets.length - 1].x = px + 14;
+    } else {
+        // 2段階目以降：正面2列 ＋ V字2段階（9.5° / 19°）
+        playerBullets.push({ x: px - 6, y: py - 2, vx: 0, vy: -15.5 });
+        playerBullets.push({ x: px + 6, y: py - 2, vx: 0, vy: -15.5 });
+
+        pushSpreadPair(px - 10, py + 2, SPREAD_STEP_DEG * 1, 15); // 9.5°
+        playerBullets[playerBullets.length - 1].x = px + 10;
+
+        pushSpreadPair(px - 15, py + 6, SPREAD_STEP_DEG * 2, 15); // 19.0°
+        playerBullets[playerBullets.length - 1].x = px + 15;
+
+        // 3段階目パワーアップ：等間隔3本目のワイド（28.5°）
+        if (player.powerLevel >= 4) {
+            pushSpreadPair(px - 18, player.y - 2, SPREAD_STEP_DEG * 3, 15); // 28.5°
+            playerBullets[playerBullets.length - 1].x = px + 18;
+        }
+
+        // 4段階目パワーアップ（MAX）：等間隔4本目のワイド（38.0°）
+        if (player.powerLevel >= 5) {
+            pushSpreadPair(px - 20, player.y + 2, SPREAD_STEP_DEG * 4, 15); // 38.0°
+            playerBullets[playerBullets.length - 1].x = px + 20;
+        }
+    }
+
+    // 2. 追尾オプションショット（最大4機・広がりなしの正面真っ直ぐ2連レーザー）
+    for (let i = 0; i < player.optionLevel; i++) {
+        const pod = optionPods[i];
+        playerBullets.push({ x: pod.x - 5, y: pod.y - 8, vx: 0, vy: -15 });
+        playerBullets.push({ x: pod.x + 5, y: pod.y - 8, vx: 0, vy: -15 });
+    }
+
+    playTone(980 + player.powerLevel * 85, 620, "square", 0.04, 0.024);
+}
+
+// --- メイン更新ループ ---
+function update(dt) {
+    bgOffset = (bgOffset + (1.2 + stage * 0.25) * dt) % 40;
+
+    particles.forEach(p => {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.rot += p.rv * dt;
+        p.life -= p.decay * dt;
+    });
+    particles = particles.filter(p => p.life > 0);
+
+    if (bannerTimer > 0) bannerTimer -= dt;
+
+    if (gameState === "STAGE_CLEAR") {
+        stageClearTimer -= dt;
+        enemyBullets = [];
+        if (stageClearTimer <= 0) {
+            stage++;
+            startStage(stage);
+            gameState = "PLAYING";
+        }
+        return;
+    }
+
+    if (gameState !== "PLAYING") return;
+
+    if (invulnerableTimer > 0) invulnerableTimer -= dt;
+
+    // 1. 自機の移動＆移動軌跡（トレイル）記録
+    if (isTouching) {
+        player.x += (targetX - player.x) * Math.min(1, 0.35 * dt);
+        player.y += (targetY - player.y) * Math.min(1, 0.35 * dt);
+    }
+
+    if (playerHistory.length > 0) {
+        const head = playerHistory[0];
+        const distMoved = Math.hypot(player.x - head.x, player.y - head.y);
+        if (distMoved >= TRAIL_STEP_DIST) {
+            const steps = Math.min(6, Math.floor(distMoved / TRAIL_STEP_DIST));
+            for (let s = 1; s <= steps; s++) {
+                const ratio = s / steps;
+                playerHistory.unshift({
+                    x: head.x + (player.x - head.x) * ratio,
+                    y: head.y + (player.y - head.y) * ratio
+                });
+            }
+            if (playerHistory.length > 65) {
+                playerHistory.length = 65;
+            }
+        }
+    }
+
+    const targetPod1 = playerHistory[Math.min(OPTION_DELAY_1, playerHistory.length - 1)] || player;
+    const targetPod2 = playerHistory[Math.min(OPTION_DELAY_2, playerHistory.length - 1)] || player;
+    const targetPod3 = playerHistory[Math.min(OPTION_DELAY_3, playerHistory.length - 1)] || player;
+    const targetPod4 = playerHistory[Math.min(OPTION_DELAY_4, playerHistory.length - 1)] || player;
+
+    optionPods[0].x += (targetPod1.x - optionPods[0].x) * Math.min(1, 0.45 * dt);
+    optionPods[0].y += (targetPod1.y - optionPods[0].y) * Math.min(1, 0.45 * dt);
+    optionPods[0].rot += 0.09 * dt;
+
+    optionPods[1].x += (targetPod2.x - optionPods[1].x) * Math.min(1, 0.45 * dt);
+    optionPods[1].y += (targetPod2.y - optionPods[1].y) * Math.min(1, 0.45 * dt);
+    optionPods[1].rot -= 0.09 * dt;
+
+    optionPods[2].x += (targetPod3.x - optionPods[2].x) * Math.min(1, 0.45 * dt);
+    optionPods[2].y += (targetPod3.y - optionPods[2].y) * Math.min(1, 0.45 * dt);
+    optionPods[2].rot += 0.09 * dt;
+
+    optionPods[3].x += (targetPod4.x - optionPods[3].x) * Math.min(1, 0.45 * dt);
+    optionPods[3].y += (targetPod4.y - optionPods[3].y) * Math.min(1, 0.45 * dt);
+    optionPods[3].rot -= 0.09 * dt;
+
+    // 2. 自機＆オプションショット
+    player.shootCooldown -= dt;
+    if (isTouching && player.shootCooldown <= 0) {
+        player.shootCooldown = 5.5;
+        firePlayerWeapons();
+    }
+
+    playerBullets.forEach(b => {
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+    });
+    playerBullets = playerBullets.filter(b => b.y > -25 && b.x > -20 && b.x < canvas.width + 20);
+
+    // 3. 30秒ごとの定期オプション出現（道中・ボス戦中問わず必ず出現）
+    optionTimerSec += dt / 60;
+    if (optionTimerSec >= OPTION_INTERVAL_SEC) {
+        optionTimerSec -= OPTION_INTERVAL_SEC;
+        const spawnX = 90 + Math.random() * (canvas.width - 180);
+        items.push({ x: spawnX, y: -24, vy: 1.95, rot: 0, kind: "option" });
+        playTone(660, 990, "triangle", 0.14, 0.05);
+    }
+
+    // 3.5. ウェーブ進行
+    if (!boss) {
+        stageElapsedSec += dt / 60;
+        updateStageWaves();
+    }
+
+    // 4. 雑魚敵の更新＆弾幕
+    enemies.forEach(e => {
+        e.age += dt;
+        e.y += e.vy * dt;
+        e.rot += 0.04 * dt;
+
+        if (e.type === "interceptor") {
+            e.x = e.baseX + Math.sin(e.age * 0.07) * 55;
+            e.x = Math.max(25, Math.min(canvas.width - 25, e.x));
+        }
+
+        e.fireTimer -= dt;
+        if (e.fireTimer <= 0 && e.y > 20 && e.y < canvas.height - 170) {
+            const aim = Math.atan2(player.y - e.y, player.x - e.x);
+            if (e.type === "scout") {
+                fireEnemyBullet(e.x, e.y, aim - 0.09, 3.3 + stage * 0.22, 4.5, "diamond");
+                fireEnemyBullet(e.x, e.y, aim + 0.09, 3.3 + stage * 0.22, 4.5, "diamond");
+                e.fireTimer = Math.max(46, 88 - stage * 6);
+            } else if (e.type === "interceptor") {
+                [-0.24, -0.08, 0.08, 0.24].forEach(spread => {
+                    fireEnemyBullet(e.x, e.y, aim + spread, 3.6 + stage * 0.22, 4.5, "diamond");
+                });
+                e.fireTimer = Math.max(48, 86 - stage * 6);
+            } else if (e.type === "spreader") {
+                const ways = 9 + (stage >= 4 ? 4 : 0);
+                const half = Math.floor(ways / 2);
+                for (let i = -half; i <= half; i++) {
+                    fireEnemyBullet(e.x, e.y, Math.PI / 2 + i * 0.14, 3.1 + stage * 0.18, 5, "circle");
+                }
+                e.fireTimer = Math.max(58, 102 - stage * 6);
+            } else {
+                for (let i = -4; i <= 4; i++) {
+                    fireEnemyBullet(e.x, e.y, aim + i * 0.13, 3.1 + stage * 0.2, 5, "circle");
+                }
+                e.fireTimer = Math.max(62, 108 - stage * 6);
+            }
+        }
+
+        playerBullets.forEach(b => {
+            if (b.y > -900 && Math.hypot(b.x - e.x, b.y - e.y) < e.radius + 6) {
+                b.y = -999;
+                e.hp--;
+                playTone(500, 300, "sine", 0.03, 0.03);
+                if (e.hp <= 0) {
+                    const pts = { scout: 300, interceptor: 500, spreader: 800, heavy: 1000 };
+                    score += (pts[e.type] || 300) * stage;
+                    updateHUD();
+                    spawnExplosion(e.x, e.y, 14, BLUE.cyan);
+                    playTone(220, 70, "sawtooth", 0.16, 0.06);
+
+                    if (e.formationId !== null && formations[e.formationId]) {
+                        formations[e.formationId].remaining--;
+                        if (formations[e.formationId].remaining <= 0) {
+                            delete formations[e.formationId];
+                            items.push({ x: e.x, y: e.y, vy: 2.1, rot: 0, kind: "power" });
+                        }
+                    }
+
+                    if ((e.type === "heavy" || e.type === "spreader") && lives < MAX_SHIELDS && Math.random() < 0.18) {
+                        items.push({ x: e.x + 14, y: e.y, vy: 2.0, rot: 0, kind: "shield" });
+                    }
+                }
+            }
+        });
+    });
+    enemies = enemies.filter(e => e.hp > 0 && e.y < canvas.height + 50);
+
+    // 4.5. アイテム（パワーアップ[P] / オプション[O] / シールド回復[+]）の更新＆取得
+    items.forEach(it => {
+        it.y += it.vy * dt;
+        it.rot += 0.06 * dt;
+        if (Math.hypot(it.x - player.x, it.y - player.y) < 32) {
+            it.y = 9999;
+            if (it.kind === "power") {
+                if (player.powerLevel < 5) {
+                    player.powerLevel++;
+                    const labels = {
+                        2: "POWER UP! [LV.2 V + CENTER]",
+                        3: "POWER UP! [LV.3 V + TWIN]",
+                        4: "POWER UP! [LV.4 + 28.5 DEG]",
+                        5: "POWER MAX! [LV.5 + 38 DEG]"
+                    };
+                    showBanner(labels[player.powerLevel]);
+                    score += 1000;
+                } else {
+                    score += 3000;
+                }
+                updateHUD();
+                playPowerUpSound();
+            } else if (it.kind === "option") {
+                if (player.optionLevel < 4) {
+                    player.optionLevel++;
+                    const labels = [
+                        "",
+                        "OPTION LV.1 [1 POD TWIN SHOT]",
+                        "OPTION LV.2 [2 PODS TWIN SHOT]",
+                        "OPTION LV.3 [3 PODS TWIN SHOT]",
+                        "OPTION MAX! [4 PODS TWIN SHOT]"
+                    ];
+                    showBanner(labels[player.optionLevel]);
+                    score += 1500;
+                } else {
+                    score += 4000;
+                }
+                updateHUD();
+                playOptionSound();
+            } else {
+                if (lives < MAX_SHIELDS) {
+                    lives++;
+                    showBanner(`SHIELD UP! [${lives}/${MAX_SHIELDS}]`);
+                } else {
+                    score += 2000;
+                }
+                updateHUD();
+                playTone(523, 1046, "square", 0.15, 0.06);
+            }
+        }
+    });
+    items = items.filter(it => it.y < canvas.height + 30);
+
+    // 5. ボスの更新＆当たり判定
+    if (boss) {
+        updateBossBehavior(dt);
+
+        playerBullets.forEach(b => {
+            if (b.y > -900 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.radius) {
+                b.y = -999;
+                boss.hp--;
+                score += 25;
+                updateHUD();
+                if (Math.random() < 0.25) playTone(550, 350, "sine", 0.03, 0.02);
+            }
+        });
+
+        if (boss.hp <= 0) {
+            score += 5000 * stage;
+            updateHUD();
+            spawnExplosion(boss.x, boss.y, 44, BLUE.bright);
+            playTone(440, 90, "sawtooth", 0.55, 0.11);
+            boss = null;
+            enemyBullets = [];
+
+            if (stage >= MAX_STAGES) {
+                isRunCompleted = true;
+                if (score > highScore) highScore = Math.floor(score);
+                gameState = "GAMEOVER";
+            } else {
+                stageClearTimer = 95;
+                gameState = "STAGE_CLEAR";
+            }
+        }
+    }
+
+    // 6. 敵弾の移動と自機への当たり判定
+    enemyBullets.forEach(eb => {
+        eb.x += eb.vx * dt;
+        eb.y += eb.vy * dt;
+
+        if (invulnerableTimer <= 0) {
+            const dist = Math.hypot(eb.x - player.x, eb.y - player.y);
+            if (dist < eb.radius + player.hitboxRadius - 1) {
+                eb.y = 9999;
+                lives--;
+                player.powerLevel = Math.max(1, player.powerLevel - 2);
+                player.optionLevel = Math.max(0, player.optionLevel - 1);
+                updateHUD();
+                spawnExplosion(player.x, player.y, 24, BLUE.bright);
+                playTone(180, 45, "sawtooth", 0.4, 0.11);
+                if (lives <= 0) {
+                    isRunCompleted = false;
+                    if (score > highScore) highScore = Math.floor(score);
+                    gameState = "GAMEOVER";
+                } else {
+                    showBanner("SHIELD HIT! PWR -2 / OPT -1");
+                    invulnerableTimer = 110;
+                    enemyBullets = enemyBullets.filter(b => Math.hypot(b.x - player.x, b.y - player.y) > 160);
+                }
+            }
+        }
+    });
+    enemyBullets = enemyBullets.filter(eb =>
+        eb.x > -30 && eb.x < canvas.width + 30 && eb.y > -30 && eb.y < canvas.height + 30
+    );
+}
+
+// --- ワイヤーフレーム描画ヘルパー ---
+function drawPolygon(x, y, radius, sides, rotation, color, lineWidth = 2) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    for (let i = 0; i < sides; i++) {
+        const a = rotation + (Math.PI * 2 / sides) * i;
+        const px = x + Math.cos(a) * radius;
+        const py = y + Math.sin(a) * radius;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+}
+
+// --- ステージ固有のボス幾何学デザイン描画 ---
+function drawBoss(b) {
+    if (b.stage === 1) {
+        drawPolygon(b.x, b.y, b.radius, 8, b.rot, BLUE.mid, 2.5);
+        drawPolygon(b.x, b.y, b.radius * 0.70, 4, -b.rot * 1.6, BLUE.cyan, 2);
+        drawPolygon(b.x, b.y, b.radius * 0.36, 3, b.rot * 2.5, BLUE.bright, 2);
+    } else if (b.stage === 2) {
+        drawPolygon(b.x, b.y, b.radius, 6, b.rot * 1.4, BLUE.mid, 2.5);
+        drawPolygon(b.x, b.y, b.radius * 0.85, 6, -b.rot * 1.4, BLUE.cyan, 2);
+        drawPolygon(b.x, b.y, b.radius * 0.45, 4, b.rot * 3.0, BLUE.bright, 2);
+    } else if (b.stage === 3) {
+        drawPolygon(b.x, b.y, b.radius, 3, Math.PI / 2 + Math.sin(b.rot) * 0.2, BLUE.mid, 2.8);
+        drawPolygon(b.x, b.y, b.radius * 0.65, 3, -Math.PI / 2, BLUE.cyan, 2);
+        drawPolygon(b.x, b.y, b.radius * 0.3, 6, b.rot * 2, BLUE.bright, 2);
+
+        const bitOffsetX = 78 + Math.sin(b.moveTimer * 0.05) * 18;
+        drawPolygon(b.x - bitOffsetX, b.y + 15, 18, 4, b.rot * 2, BLUE.cyan, 2);
+        drawPolygon(b.x + bitOffsetX, b.y + 15, 18, 4, -b.rot * 2, BLUE.cyan, 2);
+    } else if (b.stage === 4) {
+        drawPolygon(b.x, b.y, b.radius, 12, b.rot, BLUE.mid, 2.5);
+        drawPolygon(b.x, b.y, b.radius * 0.78, 5, -b.rot * 1.8, BLUE.cyan, 2);
+        drawPolygon(b.x, b.y, b.radius * 0.55, 5, b.rot * 1.8, BLUE.cyan, 2);
+        drawPolygon(b.x, b.y, b.radius * 0.28, 4, -b.rot * 3.2, BLUE.bright, 2);
+    } else {
+        const enraged = b.hp < b.maxHp * 0.5;
+        const outerCol = enraged ? BLUE.bright : BLUE.mid;
+        drawPolygon(b.x, b.y, b.radius, 10, b.rot, outerCol, 3);
+        drawPolygon(b.x, b.y, b.radius * 0.82, 4, -b.rot * 1.5, BLUE.cyan, 2.2);
+        drawPolygon(b.x, b.y, b.radius * 0.62, 6, b.rot * 2.0, BLUE.cyan, 2);
+        drawPolygon(b.x, b.y, b.radius * 0.35, 3, -b.rot * 3.5, BLUE.bright, 2.2);
+
+        [-85, 85].forEach((ox, idx) => {
+            const dir = idx === 0 ? 1 : -1;
+            drawPolygon(b.x + ox, b.y, 20, 6, b.rot * 2.5 * dir, BLUE.bright, 2);
+            drawPolygon(b.x + ox, b.y, 10, 3, -b.rot * 3 * dir, BLUE.cyan, 1.5);
+        });
+    }
+
+    const barW = canvas.width - 80;
+    const hpRatio = Math.max(0, b.hp / b.maxHp);
+    ctx.save();
+    ctx.strokeStyle = BLUE.deep;
+    ctx.strokeRect(40, 22, barW, 8);
+    ctx.fillStyle = (b.stage === 5 && b.hp < b.maxHp * 0.5) ? BLUE.bright : BLUE.cyan;
+    ctx.fillRect(40, 22, barW * hpRatio, 8);
+
+    ctx.fillStyle = BLUE.bright;
+    ctx.font = "bold 11px 'Courier New'";
+    ctx.textAlign = "left";
+    ctx.fillText(`BOSS: ${b.name}`, 40, 16);
+    ctx.restore();
+}
+
+// --- 描画メイン ---
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // 1. 背景の遠景ブルーグリッド
+    ctx.save();
+    ctx.strokeStyle = BLUE.dim;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= canvas.width; x += 45) {
+        ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height);
+    }
+    for (let y = bgOffset - 40; y <= canvas.height; y += 40) {
+        ctx.moveTo(0, y); ctx.lineTo(canvas.width, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    if (gameState === "START" || gameState === "GAMEOVER") {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.strokeStyle = BLUE.cyan;
+        ctx.shadowColor = BLUE.mid;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 2;
+
+        let title1 = "BLUE WIRE";
+        let title2 = "DANMAKU - 5 STAGES";
+        if (gameState === "GAMEOVER") {
+            title1 = "GAME OVER";
+            title2 = isRunCompleted
+                ? "ALL 5 STAGES COMPLETE!"
+                : `STAGE ${stage}/5 - SIGNAL LOST`;
+        }
+
+        ctx.font = "bold 38px 'Courier New'";
+        ctx.strokeText(title1, canvas.width / 2, canvas.height / 2 - 55);
+        ctx.font = "bold 22px 'Courier New'";
+        ctx.strokeText(title2, canvas.width / 2, canvas.height / 2 - 12);
+
+        if (gameState === "GAMEOVER") {
+            ctx.fillStyle = BLUE.bright;
+            ctx.font = "bold 20px 'Courier New'";
+            ctx.fillText(`FINAL SCORE: ${Math.floor(score).toString().padStart(6, "0")}`, canvas.width / 2, canvas.height / 2 + 34);
+
+            ctx.fillStyle = BLUE.cyan;
+            ctx.font = "bold 15px 'Courier New'";
+            ctx.fillText(`HIGH SCORE : ${highScore.toString().padStart(6, "0")}`, canvas.width / 2, canvas.height / 2 + 62);
+        }
+
+        ctx.strokeStyle = BLUE.bright;
+        ctx.font = "17px 'Courier New'";
+        ctx.strokeText("TAP & SLIDE TO START", canvas.width / 2, canvas.height / 2 + 112);
+        ctx.restore();
+        return;
+    }
+
+    // 道中のボス接近プログレスバー（2分間）
+    if (!boss && gameState === "PLAYING") {
+        const progress = Math.min(1, stageElapsedSec / STAGE_DURATION_SEC);
+        const barW = 160;
+        const bx = canvas.width / 2 - barW / 2;
+        ctx.save();
+        ctx.strokeStyle = BLUE.deep;
+        ctx.strokeRect(bx, 12, barW, 5);
+        ctx.fillStyle = BLUE.mid;
+        ctx.fillRect(bx, 12, barW * progress, 5);
+        ctx.restore();
+
+        if (stageElapsedSec >= 114 && Math.floor(stageElapsedSec * 4) % 2 === 0) {
+            ctx.save();
+            ctx.textAlign = "center";
+            ctx.strokeStyle = BLUE.bright;
+            ctx.lineWidth = 1.8;
+            ctx.font = "bold 24px 'Courier New'";
+            ctx.strokeText("WARNING: BOSS APPROACHING", canvas.width / 2, canvas.height * 0.34);
+            ctx.restore();
+        }
+    }
+
+    // 2. 自機＆オプションレーザー描画
+    ctx.save();
+    ctx.strokeStyle = BLUE.cyan;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    playerBullets.forEach(b => {
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - b.vx * 1.2, b.y - b.vy * 1.2);
+    });
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. 雑魚敵描画
+    enemies.forEach(e => {
+        if (e.type === "scout") {
+            drawPolygon(e.x, e.y, e.radius, 3, e.rot + Math.PI / 2, BLUE.mid, 2);
+            drawPolygon(e.x, e.y, e.radius * 0.5, 3, -e.rot, BLUE.cyan, 1.5);
+        } else if (e.type === "interceptor") {
+            drawPolygon(e.x, e.y, e.radius, 4, 0, BLUE.cyan, 2);
+            drawPolygon(e.x, e.y, e.radius * 0.55, 4, e.rot * 2, BLUE.bright, 1.5);
+        } else if (e.type === "spreader") {
+            drawPolygon(e.x, e.y, e.radius, 5, e.rot, BLUE.mid, 2.2);
+            drawPolygon(e.x, e.y, e.radius * 0.52, 5, -e.rot * 1.5, BLUE.bright, 1.5);
+        } else {
+            drawPolygon(e.x, e.y, e.radius, 6, e.rot, BLUE.mid, 2.5);
+            drawPolygon(e.x, e.y, e.radius * 0.6, 4, -e.rot * 1.5, BLUE.bright, 1.5);
+        }
+    });
+
+    // 3.5. アイテム描画（パワーアップ[P] / オプション[O] / シールド回復[+]）
+    items.forEach(it => {
+        if (it.kind === "power") {
+            drawPolygon(it.x, it.y, 15, 6, it.rot, BLUE.bright, 2.2);
+            drawPolygon(it.x, it.y, 11, 6, -it.rot, BLUE.cyan, 1.2);
+            ctx.save();
+            ctx.fillStyle = BLUE.bright;
+            ctx.font = "bold 13px 'Courier New'";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("P", it.x, it.y + 1);
+            ctx.restore();
+        } else if (it.kind === "option") {
+            drawPolygon(it.x, it.y, 16, 4, it.rot, BLUE.bright, 2.4);
+            drawPolygon(it.x, it.y, 11, 4, -it.rot * 1.5, BLUE.cyan, 1.5);
+            ctx.save();
+            ctx.fillStyle = BLUE.bright;
+            ctx.font = "bold 13px 'Courier New'";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("O", it.x, it.y + 1);
+            ctx.restore();
+        } else {
+            drawPolygon(it.x, it.y, 13, 4, it.rot, BLUE.cyan, 2);
+            ctx.save();
+            ctx.strokeStyle = BLUE.bright;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(it.x - 5, it.y); ctx.lineTo(it.x + 5, it.y);
+            ctx.moveTo(it.x, it.y - 5); ctx.lineTo(it.x, it.y + 5);
+            ctx.stroke();
+            ctx.restore();
+        }
+    });
+
+    // 4. ボス描画
+    if (boss) {
+        drawBoss(boss);
+    }
+
+    // 5. 敵弾描画
+    ctx.save();
+    ctx.strokeStyle = BLUE.mid;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    enemyBullets.forEach(eb => {
+        if (eb.shape === "diamond") {
+            ctx.moveTo(eb.x, eb.y - eb.radius - 2);
+            ctx.lineTo(eb.x + eb.radius, eb.y);
+            ctx.lineTo(eb.x, eb.y + eb.radius + 2);
+            ctx.lineTo(eb.x - eb.radius, eb.y);
+            ctx.closePath();
+        } else {
+            ctx.moveTo(eb.x + eb.radius, eb.y);
+            ctx.arc(eb.x, eb.y, eb.radius, 0, Math.PI * 2);
+        }
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = BLUE.bright;
+    ctx.beginPath();
+    enemyBullets.forEach(eb => {
+        ctx.moveTo(eb.x + 1.5, eb.y);
+        ctx.arc(eb.x, eb.y, 1.5, 0, Math.PI * 2);
+    });
+    ctx.fill();
+    ctx.restore();
+
+    // 6. 自機＆追尾オプション描画
+    if (invulnerableTimer <= 0 || Math.floor(invulnerableTimer / 4) % 2 === 0) {
+        if (player.optionLevel > 0) {
+            ctx.save();
+            ctx.strokeStyle = BLUE.deep;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(player.x, player.y);
+            for (let i = 0; i < player.optionLevel; i++) {
+                ctx.lineTo(optionPods[i].x, optionPods[i].y);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // 追尾オプション本体（最大4機）
+        for (let i = 0; i < player.optionLevel; i++) {
+            const pod = optionPods[i];
+            drawPolygon(pod.x, pod.y, 11, 4, pod.rot, BLUE.cyan, 2);
+            if (player.optionLevel >= 4) {
+                drawPolygon(pod.x, pod.y, 15, 6, -pod.rot * 1.4, BLUE.bright, 1.4);
+            }
+            ctx.save();
+            ctx.fillStyle = BLUE.bright;
+            ctx.beginPath();
+            ctx.arc(pod.x, pod.y, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // 自機本体（固定グラフィック）
+        ctx.save();
+        ctx.strokeStyle = BLUE.bright;
+        ctx.shadowColor = BLUE.cyan;
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2;
+
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y - 20);
+        ctx.lineTo(player.x + 16, player.y + 14);
+        ctx.lineTo(player.x, player.y + 7);
+        ctx.lineTo(player.x - 16, player.y + 14);
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.fillStyle = BLUE.bright;
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.hitboxRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // 状態通知バナー
+    if (bannerTimer > 0) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.fillStyle = BLUE.bright;
+        ctx.font = "bold 15px 'Courier New'";
+        ctx.fillText(bannerText, player.x, player.y - 36);
+        ctx.restore();
+    }
+
+    // 7. 破壊エフェクト描画
+    particles.forEach(p => {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        drawPolygon(p.x, p.y, p.size, 3, p.rot, p.color, 1.5);
+        ctx.restore();
+    });
+
+    // 8. ステージクリア表示
+    if (gameState === "STAGE_CLEAR") {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.strokeStyle = BLUE.bright;
+        ctx.shadowColor = BLUE.cyan;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 2;
+        ctx.font = "bold 32px 'Courier New'";
+        ctx.strokeText(`STAGE ${stage} CLEAR`, canvas.width / 2, canvas.height / 2 - 12);
+        ctx.font = "16px 'Courier New'";
+        ctx.fillStyle = BLUE.cyan;
+        ctx.fillText("NEXT STAGE SHIELD: 3", canvas.width / 2, canvas.height / 2 + 24);
+        ctx.restore();
+    }
+}
+
+function loop(time) {
+    let dt = (time - lastTime) / 16.66;
+    if (dt > 2) dt = 1;
+    lastTime = time;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
