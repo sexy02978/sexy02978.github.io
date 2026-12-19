@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Wireframe Racer - Wide Sports Edition</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #030305;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            color: #0f0;
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        canvas {
+            border: 2px solid #0f0;
+            background-color: #000;
+            max-width: 95vw;
+            max-height: 88vh;
+            box-shadow: 0 0 25px rgba(0, 255, 0, 0.25);
+        }
+        .ui {
+            position: absolute;
+            top: 12px;
+            text-align: center;
+            pointer-events: none;
+            width: 100%;
+            text-shadow: 0 0 8px #0f0;
+            z-index: 10;
+        }
+        #score { font-size: 1.8rem; font-weight: bold; margin: 2px; }
+        #best { font-size: 0.9rem; color: #0ff; text-shadow: 0 0 6px #0ff; }
+    </style>
+</head>
+<body>
+
+<div class="ui">
+    <div id="score">SCORE: 0</div>
+    <div id="best">BEST: 0</div>
+</div>
+<canvas id="gameCanvas"></canvas>
+
+<script>
+// --- オーディオ設定 ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+let engineOsc = null;
+let engineSubOsc = null;
+let engineGain = null;
+
+function initAudio() {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (engineOsc) return;
+
+    engineOsc = audioCtx.createOscillator();
+    engineSubOsc = audioCtx.createOscillator();
+    engineGain = audioCtx.createGain();
+
+    engineOsc.type = 'sawtooth';
+    engineSubOsc.type = 'triangle';
+    engineOsc.frequency.setValueAtTime(75, audioCtx.currentTime);
+    engineSubOsc.frequency.setValueAtTime(150, audioCtx.currentTime);
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(360, audioCtx.currentTime);
+
+    engineGain.gain.setValueAtTime(0, audioCtx.currentTime);
+    engineOsc.connect(filter);
+    engineSubOsc.connect(filter);
+    filter.connect(engineGain);
+    engineGain.connect(audioCtx.destination);
+
+    engineOsc.start();
+    engineSubOsc.start();
+}
+
+function setEngineVolume(vol) {
+    if (!engineGain) return;
+    engineGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.08);
+}
+
+function playCrashSound() {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(130, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(15, audioCtx.currentTime + 0.6);
+    gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.6);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.6);
+}
+
+function playScoreSound(isNearMiss = false) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = isNearMiss ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isNearMiss ? 1180 : 880, audioCtx.currentTime);
+    if (isNearMiss) {
+        osc.frequency.setValueAtTime(1480, audioCtx.currentTime + 0.06);
+    }
+    gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.14);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.14);
+}
+
+// --- ゲーム設定 ---
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreElement = document.getElementById('score');
+const bestElement = document.getElementById('best');
+
+canvas.width = 400;
+canvas.height = 600;
+
+const laneWidth = 100;
+const roadWidth = 300;
+const roadX = (canvas.width - roadWidth) / 2;
+
+let gameState = 'START';
+let score = 0;
+let bestScore = parseInt(localStorage.getItem('wireframe_f1_best') || '0', 10);
+bestElement.innerText = `BEST: ${bestScore}`;
+
+let roadSpeed = 15;
+let enemyBaseSpeed = 7.0;
+let offset = 0;
+let frame = 0;
+let gameOverReason = '';
+let gameOverTime = 0;
+let shakeTime = 0;
+
+let enemies = [];
+let particles = [];
+let tireMarks = [];
+let floatingTexts = [];
+let spawnCooldown = 0;
+
+const player = {
+    x: canvas.width / 2 - 22,
+    y: canvas.height - 130,
+    w: 44, // 10%ワイド化
+    h: 68,
+    vx: 0,
+    tilt: 0,
+    color: '#0ff'
+};
+
+// --- ワイド＆ローなスポーツカー風ワイヤーフレーム描画 ---
+function drawWireframeSportsCar(x, y, w, h, color, tilt = 0, options = {}) {
+    const {
+        isPlayer = false,
+        blinker = 0,
+        frameCount = 0
+    } = options;
+
+    ctx.save();
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.rotate(tilt);
+
+    const hw = w / 2;
+    const hh = h / 2;
+
+    // 0. 自車ヘッドライトの光束（ワイドスタンスに合わせた照射幅）
+    if (isPlayer) {
+        const beamGrad = ctx.createLinearGradient(0, -hh, 0, -hh - 85);
+        beamGrad.addColorStop(0, 'rgba(0, 255, 255, 0.28)');
+        beamGrad.addColorStop(1, 'rgba(0, 255, 255, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(-hw * 0.62, -hh + 2);
+        ctx.lineTo(hw * 0.62, -hh + 2);
+        ctx.lineTo(hw * 1.25, -hh - 85);
+        ctx.lineTo(-hw * 1.25, -hh - 85);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = isPlayer ? 9 : 6;
+    ctx.lineWidth = 1.8;
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([]);
+
+    // 1. ワイドスポーツボディ外周（フロントスポイラー＋ウエスト絞り＋ワイドリアフェンダー）
+    const bw = hw * 0.88;
+    ctx.beginPath();
+    ctx.moveTo(-bw * 0.62, -hh);            // フロントノーズ左
+    ctx.lineTo(bw * 0.62, -hh);             // フロントノーズ右
+    ctx.lineTo(bw * 0.96, -hh * 0.66);      // フロントフェンダー肩右
+    ctx.lineTo(bw * 0.88, -hh * 0.05);      // サイドインテーク絞り右
+    ctx.lineTo(bw * 1.00, hh * 0.64);       // ワイドリアフェンダー右
+    ctx.lineTo(bw * 0.84, hh);              // リアディフューザー右
+    ctx.lineTo(-bw * 0.84, hh);             // リアディフューザー左
+    ctx.lineTo(-bw * 1.00, hh * 0.64);      // ワイドリアフェンダー左
+    ctx.lineTo(-bw * 0.88, -hh * 0.05);     // サイドインテーク絞り左
+    ctx.lineTo(-bw * 0.96, -hh * 0.66);     // フロントフェンダー肩左
+    ctx.closePath();
+    ctx.stroke();
+
+    // 2. 張り出した4輪のブリスターフェンダーアーチ
+    const arches = [
+        { side: -1, y1: -hh * 0.60, y2: -hh * 0.16, base: bw * 0.92 },
+        { side:  1, y1: -hh * 0.60, y2: -hh * 0.16, base: bw * 0.92 },
+        { side: -1, y1:  hh * 0.16, y2:  hh * 0.62, base: bw * 0.94 },
+        { side:  1, y1:  hh * 0.16, y2:  hh * 0.62, base: bw * 0.94 }
+    ];
+    arches.forEach(a => {
+        const baseX = a.side * a.base;
+        const outX = a.side * hw;
+        ctx.beginPath();
+        ctx.moveTo(baseX, a.y1);
+        ctx.lineTo(outX, a.y1 + 3);
+        ctx.lineTo(outX, a.y2 - 3);
+        ctx.lineTo(baseX, a.y2);
+        ctx.stroke();
+    });
+
+    // 3. 絞り込まれたスポーツキャビン（フロントグラス・ルーフ・リアグラス）
+    const cabTopW = bw * 0.50;
+    const cabMidW = bw * 0.56;
+    const cabBotW = bw * 0.48;
+
+    ctx.beginPath();
+    ctx.moveTo(-cabTopW, -hh * 0.40);
+    ctx.lineTo(cabTopW, -hh * 0.40);
+    ctx.lineTo(cabMidW, -hh * 0.10);
+    ctx.lineTo(cabMidW, hh * 0.34);
+    ctx.lineTo(cabBotW, hh * 0.62);
+    ctx.lineTo(-cabBotW, hh * 0.62);
+    ctx.lineTo(-cabMidW, hh * 0.34);
+    ctx.lineTo(-cabMidW, -hh * 0.10);
+    ctx.closePath();
+    ctx.stroke();
+
+    // ルーフ前後のウィンドウ境界線
+    ctx.beginPath();
+    ctx.moveTo(-cabMidW, -hh * 0.10);
+    ctx.lineTo(cabMidW, -hh * 0.10);
+    ctx.moveTo(-cabMidW, hh * 0.34);
+    ctx.lineTo(cabMidW, hh * 0.34);
+    ctx.stroke();
+
+    // 4. スポーツカー特有のボンネットライン＆大型リアウイング
+    ctx.beginPath();
+    // ボンネットのV字エアロライン
+    ctx.moveTo(-bw * 0.56, -hh + 3);
+    ctx.lineTo(-cabTopW * 0.85, -hh * 0.40);
+    ctx.moveTo(bw * 0.56, -hh + 3);
+    ctx.lineTo(cabTopW * 0.85, -hh * 0.40);
+    ctx.stroke();
+
+    // 大型リアウイング（翼端板付きのワイドスポイラー）
+    const wingW = bw * 0.92;
+    const wingTopY = hh - 7;
+    const wingBotY = hh - 2;
+    ctx.strokeRect(-wingW, wingTopY, wingW * 2, wingBotY - wingTopY);
+
+    // 5. 横長のLED風ヘッドライトハイライト
+    ctx.save();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-bw * 0.72, -hh + 2);
+    ctx.lineTo(-bw * 0.38, -hh + 2);
+    ctx.moveTo(bw * 0.38, -hh + 2);
+    ctx.lineTo(bw * 0.72, -hh + 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // 6. 敵車の車線変更ウインカー
+    if (blinker !== 0 && Math.floor(frameCount / 6) % 2 === 0) {
+        ctx.save();
+        ctx.strokeStyle = '#ff0';
+        ctx.shadowColor = '#ff0';
+        ctx.shadowBlur = 10;
+        const bx = blinker < 0 ? -hw - 4 : hw + 4;
+        ctx.beginPath();
+        ctx.moveTo(bx, -5);
+        ctx.lineTo(bx + blinker * 5, 0);
+        ctx.lineTo(bx, 5);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    ctx.restore();
+}
+
+// --- 敵車クラス（横幅10%ワイド化） ---
+class Enemy {
+    constructor(lane) {
+        const types = [
+            { w: 44, h: 66, color: '#f44', speedMod: 1.06 },
+            { w: 46, h: 68, color: '#f90', speedMod: 0.96 },
+            { w: 44, h: 70, color: '#f0f', speedMod: 0.88 }
+        ];
+        const spec = types[Math.floor(Math.random() * types.length)];
+
+        this.w = spec.w;
+        this.h = spec.h;
+        this.color = spec.color;
+        this.speedMod = spec.speedMod;
+
+        this.lane = lane;
+        this.x = roadX + (lane * laneWidth) + (laneWidth / 2) - this.w / 2;
+        this.y = -90;
+        this.tilt = 0;
+
+        this.laneState = 0;
+        this.signalTimer = 0;
+        this.targetX = this.x;
+        this.blinkerDir = 0;
+        this.changeSpeed = 2.5;
+        this.nearMissed = false;
+    }
+
+    update() {
+        this.y += enemyBaseSpeed * this.speedMod;
+
+        if (this.laneState === 0 && this.y > 40 && this.y < canvas.height * 0.55 && Math.random() < 0.01) {
+            const dir = Math.random() < 0.5 ? -1 : 1;
+            const nextLane = this.lane + dir;
+            if (nextLane >= 0 && nextLane <= 2) {
+                const candidateX = roadX + (nextLane * laneWidth) + (laneWidth / 2) - this.w / 2;
+                const blocked = enemies.some(other =>
+                    other !== this &&
+                    Math.abs(other.targetX - candidateX) < 46 &&
+                    Math.abs(other.y - this.y) < 135
+                );
+                if (!blocked) {
+                    this.laneState = 1;
+                    this.signalTimer = 28;
+                    this.blinkerDir = dir;
+                    this.targetX = candidateX;
+                    this.lane = nextLane;
+                }
+            }
+        } else if (this.laneState === 1) {
+            this.signalTimer--;
+            if (this.signalTimer <= 0) {
+                this.laneState = 2;
+            }
+        } else if (this.laneState === 2) {
+            const diff = this.targetX - this.x;
+            if (Math.abs(diff) <= this.changeSpeed) {
+                this.x = this.targetX;
+                this.tilt *= 0.5;
+                this.laneState = 0;
+                this.blinkerDir = 0;
+            } else {
+                const step = Math.sign(diff) * this.changeSpeed;
+                this.x += step;
+                this.tilt = Math.sign(diff) * 0.14;
+            }
+        }
+
+        if (this.laneState !== 2) {
+            this.tilt *= 0.8;
+        }
+    }
+
+    draw() {
+        drawWireframeSportsCar(this.x, this.y, this.w, this.h, this.color, this.tilt, {
+            isPlayer: false,
+            blinker: this.blinkerDir,
+            frameCount: frame
+        });
+    }
+}
+
+// --- エフェクト関連 ---
+function createCrashParticles(cx, cy, color) {
+    for (let i = 0; i < 16; i++) {
+        const ang = (Math.PI * 2 / 16) * i + Math.random() * 0.2;
+        const spd = 2 + Math.random() * 6;
+        particles.push({
+            x: cx, y: cy,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            len: 8 + Math.random() * 14,
+            rot: Math.random() * Math.PI,
+            vrot: (Math.random() - 0.5) * 0.3,
+            life: 1.0,
+            color: i % 3 === 0 ? '#fff' : color
+        });
+    }
+}
+
+function addFloatingText(text, x, y, color = '#ff0') {
+    floatingTexts.push({ text, x, y, life: 1.0, color });
+}
+
+// --- 入力操作 ---
+let isPointerDown = false;
+let lastPointerX = 0;
+
+function startGame() {
+    initAudio();
+    score = 0;
+    scoreElement.innerText = 'SCORE: 0';
+    roadSpeed = 15;
+    enemyBaseSpeed = 7.0;
+    enemies = [];
+    particles = [];
+    tireMarks = [];
+    floatingTexts = [];
+    spawnCooldown = 20;
+
+    player.x = canvas.width / 2 - player.w / 2;
+    player.vx = 0;
+    player.tilt = 0;
+    gameState = 'PLAYING';
+    setEngineVolume(0.06);
+}
+
+function handlePointerDown(e) {
+    e.preventDefault();
+    initAudio();
+
+    if (gameState === 'START') {
+        startGame();
+        return;
+    }
+    if (gameState === 'GAMEOVER') {
+        if (Date.now() - gameOverTime > 700) {
+            startGame();
+        }
+        return;
+    }
+
+    isPointerDown = true;
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    lastPointerX = clientX;
+}
+
+function handlePointerMove(e) {
+    if (!isPointerDown || gameState !== 'PLAYING') return;
+    e.preventDefault();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const deltaX = (clientX - lastPointerX) * scaleX;
+    lastPointerX = clientX;
+
+    player.x += deltaX;
+    player.vx = deltaX;
+}
+
+function handlePointerUp() {
+    isPointerDown = false;
+}
+
+canvas.addEventListener('pointerdown', handlePointerDown);
+window.addEventListener('pointermove', handlePointerMove, { passive: false });
+window.addEventListener('pointerup', handlePointerUp);
+
+const keys = {};
+window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if ((e.code === 'Space' || e.code === 'Enter') && gameState !== 'PLAYING') {
+        if (gameState === 'START' || Date.now() - gameOverTime > 700) startGame();
+    }
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// --- 道路・サーキット風ガードレールの描画 ---
+function drawRoad() {
+    ctx.strokeStyle = '#0f0';
+    ctx.shadowColor = '#0f0';
+    ctx.shadowBlur = 6;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(roadX - 6, 0); ctx.lineTo(roadX - 6, canvas.height);
+    ctx.moveTo(roadX, 0);     ctx.lineTo(roadX, canvas.height);
+    ctx.moveTo(roadX + roadWidth, 0);     ctx.lineTo(roadX + roadWidth, canvas.height);
+    ctx.moveTo(roadX + roadWidth + 6, 0); ctx.lineTo(roadX + roadWidth + 6, canvas.height);
+    ctx.stroke();
+
+    const postSpacing = 60;
+    const startY = (offset % (postSpacing * 2)) - postSpacing * 2;
+    ctx.lineWidth = 1.4;
+    for (let py = startY; py < canvas.height + postSpacing * 2; py += postSpacing) {
+        const isAlt = Math.floor((py - startY) / postSpacing) % 2 === 0;
+        ctx.strokeStyle = isAlt ? '#0f0' : 'rgba(0, 255, 0, 0.35)';
+        ctx.strokeRect(roadX - 6, py, 6, postSpacing);
+        ctx.strokeRect(roadX + roadWidth, py, 6, postSpacing);
+    }
+
+    ctx.strokeStyle = 'rgba(0, 255, 0, 0.45)';
+    ctx.setLineDash([35, 65]);
+    ctx.lineDashOffset = -offset;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(roadX + laneWidth, 0);     ctx.lineTo(roadX + laneWidth, canvas.height);
+    ctx.moveTo(roadX + laneWidth * 2, 0); ctx.lineTo(roadX + laneWidth * 2, canvas.height);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (gameState === 'PLAYING') {
+        offset += roadSpeed;
+    }
+
+    if (engineOsc && engineSubOsc && gameState === 'PLAYING') {
+        const rpmBoost = Math.abs(player.tilt) * 65;
+        const baseFreq = 72 + (roadSpeed * 2.1) + rpmBoost;
+        engineOsc.frequency.setTargetAtTime(baseFreq, audioCtx.currentTime, 0.05);
+        engineSubOsc.frequency.setTargetAtTime(baseFreq * 2, audioCtx.currentTime, 0.05);
+    }
+}
+
+function triggerGameOver(reason) {
+    gameState = 'GAMEOVER';
+    gameOverReason = reason;
+    gameOverTime = Date.now();
+    shakeTime = 18;
+    setEngineVolume(0);
+    playCrashSound();
+    createCrashParticles(player.x + player.w / 2, player.y + player.h / 2, player.color);
+
+    if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem('wireframe_f1_best', bestScore.toString());
+        bestElement.innerText = `BEST: ${bestScore}`;
+    }
+}
+
+// --- メインループ ---
+function loop() {
+    frame++;
+    ctx.save();
+
+    if (shakeTime > 0) {
+        const mag = shakeTime * 0.6;
+        ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+        shakeTime--;
+    }
+
+    ctx.fillStyle = '#000';
+    ctx.fillRect(-20, -20, canvas.width + 40, canvas.height + 40);
+
+    drawRoad();
+
+    for (let i = tireMarks.length - 1; i >= 0; i--) {
+        const tm = tireMarks[i];
+        tm.y += roadSpeed;
+        tm.life -= 0.05;
+        if (tm.life <= 0 || tm.y > canvas.height) {
+            tireMarks.splice(i, 1);
+            continue;
+        }
+        ctx.save();
+        ctx.strokeStyle = `rgba(0, 255, 255, ${tm.life * 0.45})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(tm.x1, tm.y);
+        ctx.lineTo(tm.x2, tm.y + roadSpeed * 0.8);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    if (gameState === 'PLAYING') {
+        if (keys['ArrowLeft'] || keys['KeyA']) { player.x -= 6.8; player.vx = -6.8; }
+        if (keys['ArrowRight'] || keys['KeyD']) { player.x += 6.8; player.vx = 6.8; }
+
+        const targetTilt = Math.max(-0.28, Math.min(0.28, player.vx * 0.035));
+        player.tilt += (targetTilt - player.tilt) * 0.25;
+        player.vx *= 0.7;
+
+        if (Math.abs(player.tilt) > 0.06) {
+            const cx = player.x + player.w / 2;
+            const wingY = player.y + player.h - 4;
+            tireMarks.push({
+                x1: cx - 16,
+                x2: cx - 16 - player.vx * 0.5,
+                y: wingY,
+                life: 0.9
+            });
+            tireMarks.push({
+                x1: cx + 16,
+                x2: cx + 16 - player.vx * 0.5,
+                y: wingY,
+                life: 0.9
+            });
+        }
+
+        if (player.x < roadX + 2 || player.x + player.w > roadX + roadWidth - 2) {
+            triggerGameOver('WALL CRASH');
+        }
+
+        spawnCooldown--;
+        if (spawnCooldown <= 0) {
+            const lane1 = Math.floor(Math.random() * 3);
+            enemies.push(new Enemy(lane1));
+
+            if (score > 800 && Math.random() < 0.4) {
+                const lane2 = (lane1 + (Math.random() < 0.5 ? 1 : 2)) % 3;
+                enemies.push(new Enemy(lane2));
+            }
+            spawnCooldown = Math.max(24, Math.floor(54 - score * 0.008));
+        }
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const e = enemies[i];
+            e.update();
+            e.draw();
+
+            const padX = 5;
+            const padY = 6;
+            const hit =
+                player.x + padX < e.x + e.w - padX &&
+                player.x + player.w - padX > e.x + padX &&
+                player.y + padY < e.y + e.h - padY &&
+                player.y + player.h - padY > e.y + padY;
+
+            if (hit) {
+                triggerGameOver('MACHINE COLLISION');
+                break;
+            }
+
+            if (!e.nearMissed && e.y > player.y - 10 && e.y < player.y + player.h) {
+                const dist = Math.abs((player.x + player.w / 2) - (e.x + e.w / 2));
+                if (dist < 52) {
+                    e.nearMissed = true;
+                    score += 150;
+                    scoreElement.innerText = `SCORE: ${score}`;
+                    playScoreSound(true);
+                    addFloatingText('SLIPSTREAM +150', player.x + player.w / 2, player.y - 15, '#0ff');
+                }
+            }
+
+            if (e.y > canvas.height + 20) {
+                enemies.splice(i, 1);
+                score += 50;
+                scoreElement.innerText = `SCORE: ${score}`;
+                if (!e.nearMissed) playScoreSound(false);
+
+                roadSpeed = Math.min(26, 15 + score * 0.0018);
+                enemyBaseSpeed = Math.min(14, 7.0 + score * 0.0012);
+            }
+        }
+
+        if (gameState === 'PLAYING') {
+            drawWireframeSportsCar(player.x, player.y, player.w, player.h, player.color, player.tilt, {
+                isPlayer: true,
+                frameCount: frame
+            });
+        }
+    } else if (gameState === 'START') {
+        drawWireframeSportsCar(player.x, player.y, player.w, player.h, player.color, Math.sin(frame * 0.05) * 0.08, {
+            isPlayer: true,
+            frameCount: frame
+        });
+
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.strokeStyle = '#0f0';
+        ctx.shadowColor = '#0f0';
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 2;
+        ctx.font = "bold 32px 'Courier New'";
+        ctx.strokeText('WIREFRAME RACER', canvas.width / 2, canvas.height / 2 - 45);
+
+        ctx.strokeStyle = '#0ff';
+        ctx.font = "16px 'Courier New'";
+        ctx.strokeText('DRAG OR ARROW KEYS', canvas.width / 2, canvas.height / 2 + 5);
+        ctx.strokeText('TAP TO START RACE', canvas.width / 2, canvas.height / 2 + 40);
+        ctx.restore();
+    } else if (gameState === 'GAMEOVER') {
+        enemies.forEach(e => e.draw());
+
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.strokeStyle = '#f33';
+        ctx.shadowColor = '#f00';
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 2;
+        ctx.font = "bold 36px 'Courier New'";
+        ctx.strokeText('RETIRED', canvas.width / 2, canvas.height / 2 - 45);
+
+        ctx.strokeStyle = '#ff0';
+        ctx.font = "16px 'Courier New'";
+        ctx.strokeText(gameOverReason, canvas.width / 2, canvas.height / 2 - 10);
+
+        ctx.strokeStyle = '#0ff';
+        ctx.font = "18px 'Courier New'";
+        ctx.strokeText('TAP TO RESTART', canvas.width / 2, canvas.height / 2 + 40);
+        ctx.restore();
+    }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rot += p.vrot;
+        p.life -= 0.025;
+        if (p.life <= 0) {
+            particles.splice(i, 1);
+            continue;
+        }
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.strokeStyle = p.color;
+        ctx.globalAlpha = p.life;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-p.len / 2, 0);
+        ctx.lineTo(p.len / 2, 0);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        const ft = floatingTexts[i];
+        ft.y -= 1.2;
+        ft.life -= 0.025;
+        if (ft.life <= 0) {
+            floatingTexts.splice(i, 1);
+            continue;
+        }
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.strokeStyle = ft.color;
+        ctx.globalAlpha = ft.life;
+        ctx.font = "bold 14px 'Courier New'";
+        ctx.strokeText(ft.text, ft.x, ft.y);
+        ctx.restore();
+    }
+
+    ctx.restore();
+    requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
