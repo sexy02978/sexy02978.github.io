@@ -1,0 +1,1849 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>VECTOR COMMAND - Wireframe Missile Defense</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+  <style>
+    /* ==========================================================================
+       ベーススタイル & モバイル誤操作防止（ズーム・スクロール・選択の完全無効化）
+       ========================================================================== */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000000;
+      color: #00ff66;
+      font-family: 'Share Tech Mono', 'Courier New', Courier, monospace;
+      touch-action: none; /* ピンチズーム・ダブルタップズーム・スクロールを防止 */
+      overscroll-behavior: none;
+    }
+
+    #game-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    /* ほんのりCRTモニター風の走査線オーバーレイ（操作を邪魔しない pointer-events: none） */
+    .crt-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      background: linear-gradient(
+        rgba(18, 16, 16, 0) 50%,
+        rgba(0, 0, 0, 0.22) 50%
+      );
+      background-size: 100% 4px;
+    }
+
+    /* ==========================================================================
+       HUD（上部スコア・ウェーブ・サウンド切替ボタン）
+       ========================================================================== */
+    #hud {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      padding: max(10px, env(safe-area-inset-top)) 14px 8px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+      pointer-events: none;
+      background: linear-gradient(to bottom, rgba(0, 15, 8, 0.85), rgba(0, 0, 0, 0));
+    }
+
+    .hud-stats {
+      display: flex;
+      gap: clamp(12px, 3vw, 32px);
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .stat-box {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .stat-label {
+      font-size: clamp(10px, 2vw, 13px);
+      color: #00aaaa;
+      letter-spacing: 0.1em;
+    }
+
+    .stat-value {
+      font-size: clamp(16px, 3.6vw, 24px);
+      font-weight: bold;
+      color: #00ff66;
+      text-shadow: 0 0 8px rgba(0, 255, 102, 0.8);
+      letter-spacing: 0.08em;
+    }
+
+    .stat-value.cyan {
+      color: #00ffff;
+      text-shadow: 0 0 8px rgba(0, 255, 255, 0.8);
+    }
+
+    .stat-value.amber {
+      color: #ffaa00;
+      text-shadow: 0 0 8px rgba(255, 170, 0, 0.8);
+    }
+
+    /* サウンド切り替えボタン（タップしやすいサイズを確保） */
+    #mute-btn {
+      pointer-events: auto;
+      background: rgba(0, 20, 15, 0.85);
+      border: 1.5px solid #00ffff;
+      color: #00ffff;
+      border-radius: 6px;
+      padding: 8px 12px;
+      min-width: 48px;
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(0, 255, 255, 0.35), inset 0 0 6px rgba(0, 255, 255, 0.2);
+      transition: transform 0.1s ease, background 0.15s ease;
+    }
+
+    #mute-btn:active {
+      transform: scale(0.94);
+      background: rgba(0, 255, 255, 0.2);
+    }
+
+    #mute-btn.muted {
+      border-color: #ff3333;
+      color: #ff3333;
+      box-shadow: 0 0 10px rgba(255, 51, 51, 0.35);
+    }
+
+    /* ==========================================================================
+       オーバーレイモーダル（スタート画面 / ウェーブクリア / ゲームオーバー）
+       ========================================================================== */
+    .overlay-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(0, 0, 0, 0.78);
+      backdrop-filter: blur(2px);
+      text-align: center;
+      transition: opacity 0.25s ease;
+    }
+
+    .overlay-screen.hidden {
+      display: none;
+    }
+
+    .vector-panel {
+      width: 100%;
+      max-width: 480px;
+      border: 2px solid #00ff66;
+      border-radius: 10px;
+      padding: clamp(18px, 4vw, 30px);
+      background: rgba(0, 12, 8, 0.92);
+      box-shadow: 0 0 24px rgba(0, 255, 102, 0.35), inset 0 0 18px rgba(0, 255, 102, 0.15);
+    }
+
+    .vector-panel.danger {
+      border-color: #ff3333;
+      box-shadow: 0 0 26px rgba(255, 51, 51, 0.45), inset 0 0 18px rgba(255, 51, 51, 0.18);
+    }
+
+    .title-logo {
+      font-size: clamp(28px, 7vw, 44px);
+      line-height: 1.1;
+      color: #00ffff;
+      text-shadow: 0 0 12px #00ffff, 0 0 24px rgba(0, 255, 255, 0.6);
+      letter-spacing: 0.12em;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: clamp(12px, 2.8vw, 15px);
+      color: #00ff66;
+      letter-spacing: 0.18em;
+      margin-bottom: 18px;
+      text-shadow: 0 0 8px rgba(0, 255, 102, 0.6);
+    }
+
+    .legend-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      text-align: left;
+      margin: 16px 0 22px 0;
+      padding: 12px;
+      border: 1px solid rgba(0, 255, 102, 0.35);
+      border-radius: 8px;
+      background: rgba(0, 25, 15, 0.45);
+      font-size: clamp(12px, 2.6vw, 14px);
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #ccffdd;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .dot.red { background: #ff3333; box-shadow: 0 0 8px #ff3333; }
+    .dot.magenta { background: #ff00ff; box-shadow: 0 0 8px #ff00ff; }
+    .dot.cyan { background: #00ffff; box-shadow: 0 0 8px #00ffff; }
+    .dot.green { background: #00ff66; box-shadow: 0 0 8px #00ff66; }
+
+    .instructions {
+      font-size: clamp(12px, 2.7vw, 14px);
+      color: #aaddcc;
+      line-height: 1.55;
+      margin-bottom: 22px;
+    }
+
+    .neon-btn {
+      width: 100%;
+      padding: 15px 24px;
+      font-family: inherit;
+      font-size: clamp(18px, 4vw, 22px);
+      font-weight: bold;
+      letter-spacing: 0.15em;
+      color: #000000;
+      background: #00ff66;
+      border: 2px solid #00ff66;
+      border-radius: 8px;
+      cursor: pointer;
+      box-shadow: 0 0 18px rgba(0, 255, 102, 0.75);
+      transition: transform 0.1s ease, background 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .neon-btn:hover {
+      background: #33ff88;
+      box-shadow: 0 0 26px rgba(0, 255, 102, 0.95);
+    }
+
+    .neon-btn:active {
+      transform: scale(0.97);
+    }
+
+    .neon-btn.danger {
+      background: #ff3333;
+      border-color: #ff3333;
+      color: #ffffff;
+      box-shadow: 0 0 18px rgba(255, 51, 51, 0.8);
+    }
+
+    .tally-rows {
+      margin: 18px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: clamp(15px, 3.3vw, 18px);
+    }
+
+    .tally-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 12px;
+      border-bottom: 1px dashed rgba(0, 255, 102, 0.35);
+    }
+
+    .bonus-badge {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 6px 14px;
+      border: 1.5px solid #ffaa00;
+      border-radius: 6px;
+      color: #ffaa00;
+      font-size: 15px;
+      text-shadow: 0 0 8px #ffaa00;
+      box-shadow: 0 0 12px rgba(255, 170, 0, 0.4);
+      animation: pulseGlow 0.8s infinite alternate;
+    }
+
+    @keyframes pulseGlow {
+      from { opacity: 0.75; transform: scale(0.98); }
+      to { opacity: 1; transform: scale(1.03); }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
+    <div class="crt-overlay"></div>
+
+    <!-- 上部ステータスHUD -->
+    <header id="hud">
+      <div class="hud-stats">
+        <div class="stat-box">
+          <span class="stat-label">SCORE</span>
+          <span id="hud-score" class="stat-value">000000</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">HIGH SCORE</span>
+          <span id="hud-highscore" class="stat-value amber">000000</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">WAVE</span>
+          <span id="hud-wave" class="stat-value cyan">01</span>
+        </div>
+      </div>
+
+      <button id="mute-btn" type="button" aria-label="Sound Toggle">
+        <svg id="icon-sound-on" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <svg id="icon-sound-off" style="display:none;" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <line x1="23" y1="9" x2="17" y2="15"></line>
+          <line x1="17" y1="9" x2="23" y2="15"></line>
+        </svg>
+        <span id="mute-label">SFX ON</span>
+      </button>
+    </header>
+
+    <!-- スタート画面 -->
+    <section id="start-screen" class="overlay-screen">
+      <div class="vector-panel">
+        <h1 class="title-logo">VECTOR COMMAND</h1>
+        <p class="subtitle">ORBITAL DEFENSE SYSTEM</p>
+
+        <div class="legend-grid">
+          <div class="legend-item"><span class="dot cyan"></span>迎撃ミサイル (爆風)</div>
+          <div class="legend-item"><span class="dot green"></span>防衛都市 (6基)</div>
+          <div class="legend-item"><span class="dot red"></span>敵ICBM (+25)</div>
+          <div class="legend-item"><span class="dot magenta"></span>分裂弾 / UFO (+500)</div>
+        </div>
+
+        <p class="instructions">
+          画面をタップ（またはクリック）した位置へ<br />
+          最寄りの砲台から迎撃ミサイルを発射します。<br />
+          8,000点ごとにボーナスシティの権利を獲得！
+        </p>
+
+        <button id="start-btn" class="neon-btn" type="button">GAME START</button>
+      </div>
+    </section>
+
+    <!-- ウェーブクリア集計画面 -->
+    <section id="wave-screen" class="overlay-screen hidden">
+      <div class="vector-panel">
+        <h2 id="wave-clear-title" class="title-logo" style="font-size: clamp(24px, 6vw, 36px);">WAVE 01 CLEAR</h2>
+        <p class="subtitle">DEFENSE REPORT</p>
+
+        <div class="tally-rows">
+          <div class="tally-row">
+            <span style="color:#00ffff;">残弾ボーナス (<span id="tally-ammo-count">0</span>発)</span>
+            <span id="tally-ammo-score" class="stat-value cyan">+0</span>
+          </div>
+          <div class="tally-row">
+            <span style="color:#00ff66;">都市防衛ボーナス (<span id="tally-city-count">0</span>都市)</span>
+            <span id="tally-city-score" class="stat-value">+0</span>
+          </div>
+        </div>
+
+        <div id="bonus-city-alert" class="bonus-badge" style="display:none;">
+          ★ BONUS CITY REBUILT! ★
+        </div>
+
+        <p style="margin-top: 16px; font-size: 13px; color: #88bbaa;">NEXT WAVE INCOMING...</p>
+      </div>
+    </section>
+
+    <!-- ゲームオーバー画面 -->
+    <section id="gameover-screen" class="overlay-screen hidden">
+      <div class="vector-panel danger">
+        <h2 class="title-logo" style="color:#ff3333; text-shadow: 0 0 14px #ff3333;">GAME OVER</h2>
+        <p class="subtitle" style="color:#ff8888;">ALL CITIES DESTROYED</p>
+
+        <div class="tally-rows">
+          <div class="tally-row">
+            <span style="color:#cccccc;">FINAL SCORE</span>
+            <span id="final-score" class="stat-value">000000</span>
+          </div>
+          <div class="tally-row">
+            <span style="color:#cccccc;">REACHED WAVE</span>
+            <span id="final-wave" class="stat-value cyan">01</span>
+          </div>
+        </div>
+
+        <div id="new-record-badge" class="bonus-badge" style="display:none; margin-bottom: 18px;">
+          ★ NEW HIGH SCORE! ★
+        </div>
+
+        <button id="retry-btn" class="neon-btn danger" type="button">PLAY AGAIN</button>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * VECTOR COMMAND (ワイヤーフレーム風ミサイルコマンド)
+     * - 1ファイル完結 / PC・iPhone・Android・iPad レスポンシブ対応
+     * - Web Audio API によるレトロ電子音シンセサイザー内蔵
+     * ============================================================================
+     */
+
+    // ----------------------------------------------------------------------------
+    // 1. Web Audio API レトロサウンドエンジン（外部ファイル不要・iOS Safari対応）
+    // ----------------------------------------------------------------------------
+    class RetroSoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+        this.noiseBuffer = null;
+
+        try {
+          const savedMute = localStorage.getItem('vc_muted');
+          if (savedMute === 'true') this.muted = true;
+        } catch (e) {
+          // ストレージ制限環境は無視
+        }
+      }
+
+      // ユーザー操作（タップ/クリック）時に呼び出してAudioContextを有効化
+      unlock() {
+        try {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              this.ctx = new AudioCtx();
+              this._createNoiseBuffer();
+            }
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+          }
+        } catch (e) {
+          console.warn('AudioContext unlock failed:', e);
+        }
+      }
+
+      _createNoiseBuffer() {
+        if (!this.ctx) return;
+        const sampleRate = this.ctx.sampleRate;
+        const length = sampleRate * 1.5;
+        const buffer = this.ctx.createBuffer(1, length, sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        this.noiseBuffer = buffer;
+      }
+
+      setMuted(muteState) {
+        this.muted = muteState;
+        try {
+          localStorage.setItem('vc_muted', String(this.muted));
+        } catch (e) {}
+      }
+
+      toggleMute() {
+        this.setMuted(!this.muted);
+        if (!this.muted) {
+          this.unlock();
+          this.playBlip(880, 0.06);
+        }
+        return this.muted;
+      }
+
+      // 迎撃ミサイル発射音（砲台ごとにわずかにピッチ変化）
+      playLaunch(baseIndex = 1) {
+        if (this.muted || !this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          const startFreq = baseIndex === 1 ? 740 : (baseIndex === 0 ? 620 : 680);
+
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(startFreq, now);
+          osc.frequency.exponentialRampToValueAtTime(160, now + 0.18);
+
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.19);
+        } catch (e) {}
+      }
+
+      // 爆風音（ホワイトノイズ＋重低音サイン波）
+      playExplosion(isHeavy = false) {
+        if (this.muted || !this.ctx || !this.noiseBuffer) return;
+        try {
+          const now = this.ctx.currentTime;
+          const duration = isHeavy ? 0.85 : 0.48;
+
+          // ノイズ成分
+          const noise = this.ctx.createBufferSource();
+          noise.buffer = this.noiseBuffer;
+
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(isHeavy ? 650 : 950, now);
+          filter.frequency.exponentialRampToValueAtTime(90, now + duration);
+
+          const noiseGain = this.ctx.createGain();
+          noiseGain.gain.setValueAtTime(isHeavy ? 0.28 : 0.16, now);
+          noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+          noise.connect(filter);
+          filter.connect(noiseGain);
+          noiseGain.connect(this.ctx.destination);
+          noise.start(now);
+          noise.stop(now + duration);
+
+          // 重低音インパクト
+          const sub = this.ctx.createOscillator();
+          const subGain = this.ctx.createGain();
+          sub.type = 'sine';
+          sub.frequency.setValueAtTime(isHeavy ? 110 : 140, now);
+          sub.frequency.exponentialRampToValueAtTime(28, now + duration * 0.8);
+
+          subGain.gain.setValueAtTime(isHeavy ? 0.25 : 0.14, now);
+          subGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.8);
+
+          sub.connect(subGain);
+          subGain.connect(this.ctx.destination);
+          sub.start(now);
+          sub.stop(now + duration * 0.85);
+        } catch (e) {}
+      }
+
+      // MIRV分裂音
+      playSplit() {
+        if (this.muted || !this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const freqs = [980, 1480, 740];
+          freqs.forEach((f, idx) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(f, now + idx * 0.035);
+            gain.gain.setValueAtTime(0.07, now + idx * 0.035);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.035 + 0.04);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + idx * 0.035);
+            osc.stop(now + idx * 0.035 + 0.045);
+          });
+        } catch (e) {}
+      }
+
+      // 汎用レトロブリップ音
+      playBlip(freq = 880, dur = 0.05) {
+        if (this.muted || !this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + dur + 0.01);
+        } catch (e) {}
+      }
+
+      // ウェーブクリア・ボーナスファンファーレ
+      playFanfare() {
+        if (this.muted || !this.ctx) return;
+        try {
+          const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+          const now = this.ctx.currentTime;
+          notes.forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now + i * 0.09);
+            gain.gain.setValueAtTime(0.14, now + i * 0.09);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.22);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + i * 0.09);
+            osc.stop(now + i * 0.09 + 0.24);
+          });
+        } catch (e) {}
+      }
+
+      // ゲームオーバー音
+      playGameOver() {
+        if (this.muted || !this.ctx) return;
+        try {
+          const notes = [392.00, 369.99, 349.23, 329.63, 261.63];
+          const now = this.ctx.currentTime;
+          notes.forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq, now + i * 0.16);
+            gain.gain.setValueAtTime(0.12, now + i * 0.16);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.16 + 0.35);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + i * 0.16);
+            osc.stop(now + i * 0.16 + 0.38);
+          });
+        } catch (e) {}
+      }
+    }
+
+    // ----------------------------------------------------------------------------
+    // 2. ゲーム本体コントローラー & ベクター描画エンジン
+    // ----------------------------------------------------------------------------
+    class VectorMissileCommand {
+      constructor() {
+        this.canvas = document.getElementById('game-canvas');
+        this.ctx = this.canvas.getContext('2d');
+        this.sound = new RetroSoundEngine();
+
+        // UI要素の参照
+        this.ui = {
+          score: document.getElementById('hud-score'),
+          highScore: document.getElementById('hud-highscore'),
+          wave: document.getElementById('hud-wave'),
+          muteBtn: document.getElementById('mute-btn'),
+          muteLabel: document.getElementById('mute-label'),
+          iconOn: document.getElementById('icon-sound-on'),
+          iconOff: document.getElementById('icon-sound-off'),
+          startScreen: document.getElementById('start-screen'),
+          waveScreen: document.getElementById('wave-screen'),
+          gameoverScreen: document.getElementById('gameover-screen'),
+          waveClearTitle: document.getElementById('wave-clear-title'),
+          tallyAmmoCount: document.getElementById('tally-ammo-count'),
+          tallyAmmoScore: document.getElementById('tally-ammo-score'),
+          tallyCityCount: document.getElementById('tally-city-count'),
+          tallyCityScore: document.getElementById('tally-city-score'),
+          bonusCityAlert: document.getElementById('bonus-city-alert'),
+          finalScore: document.getElementById('final-score'),
+          finalWave: document.getElementById('final-wave'),
+          newRecordBadge: document.getElementById('new-record-badge'),
+          startBtn: document.getElementById('start-btn'),
+          retryBtn: document.getElementById('retry-btn'),
+        };
+
+        // 論理座標系（縦800固定、横幅は画面アスペクト比に応じて自動拡張し黒帯ゼロを実現）
+        this.LH = 800;
+        this.LW = 1000;
+        this.dpr = 1;
+        this.scale = 1;
+
+        // ゲーム状態
+        this.state = 'TITLE'; // 'TITLE' | 'PLAYING' | 'WAVE_CLEAR' | 'GAME_OVER'
+        this.score = 0;
+        this.highScore = this._loadHighScore();
+        this.nextBonusCityScore = 8000;
+        this.bonusCityStock = 0;
+        this.wave = 1;
+
+        // エンティティ配列
+        this.cities = [];
+        this.bases = [];
+        this.interceptors = [];
+        this.enemies = [];
+        this.explosions = [];
+        this.ufos = [];
+        this.floatingTexts = [];
+        this.sparks = [];
+
+        // ウェーブ進行管理
+        this.enemiesToSpawn = 0;
+        this.spawnTimer = 0;
+        this.ufoSpawnedThisWave = 0;
+        this.maxUfosThisWave = 0;
+        this.ufoTimer = 0;
+        this.shakeTime = 0;
+        this.shakeIntensity = 0;
+
+        this.lastTime = 0;
+        this._syncMuteUI();
+        this._bindEvents();
+        this.resize();
+        this._initStructures();
+        this._updateHUD();
+      }
+
+      _loadHighScore() {
+        try {
+          return parseInt(localStorage.getItem('vc_highscore') || '0', 10) || 0;
+        } catch (e) {
+          return 0;
+        }
+      }
+
+      _saveHighScore() {
+        try {
+          localStorage.setItem('vc_highscore', String(this.highScore));
+        } catch (e) {}
+      }
+
+      // 画面リサイズ・回転時のレスポンシブスケーリング
+      resize() {
+        const rect = this.canvas.parentElement.getBoundingClientRect();
+        const cssW = Math.max(1, rect.width);
+        const cssH = Math.max(1, rect.height);
+
+        this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        this.canvas.width = Math.round(cssW * this.dpr);
+        this.canvas.height = Math.round(cssH * this.dpr);
+
+        const prevLW = this.LW;
+        this.LW = this.LH * (cssW / cssH);
+        this.scale = this.canvas.height / this.LH;
+
+        // プレイ中に画面回転・リサイズされた場合、既存構造物のX座標比率を維持
+        if (this.bases.length > 0 && prevLW > 0) {
+          this._repositionStructures();
+        }
+      }
+
+      // 3つの砲台と6つの都市の初期配置
+      _initStructures() {
+        const groundY = this.LH - 55;
+        const baseRatios = [0.085, 0.50, 0.915];
+        const cityRatios = [0.19, 0.295, 0.40, 0.60, 0.705, 0.81];
+
+        this.bases = baseRatios.map((r, idx) => ({
+          id: idx,
+          ratio: r,
+          x: this.LW * r,
+          y: groundY - 12,
+          ammo: 10,
+          maxAmmo: 10,
+          alive: true,
+          // 中央砲台は高速迎撃弾を撃てるアーケード仕様
+          speed: idx === 1 ? 920 : 720,
+          flashTimer: 0
+        }));
+
+        this.cities = cityRatios.map((r, idx) => ({
+          id: idx,
+          ratio: r,
+          x: this.LW * r,
+          y: groundY,
+          alive: true,
+          variant: idx % 3
+        }));
+      }
+
+      _repositionStructures() {
+        const groundY = this.LH - 55;
+        this.bases.forEach(b => {
+          b.x = this.LW * b.ratio;
+          b.y = groundY - 12;
+        });
+        this.cities.forEach(c => {
+          c.x = this.LW * c.ratio;
+          c.y = groundY;
+        });
+      }
+
+      // イベント登録（PCマウス・スマホマルチタッチ・リサイズ）
+      _bindEvents() {
+        window.addEventListener('resize', () => this.resize());
+        window.addEventListener('orientationchange', () => {
+          setTimeout(() => this.resize(), 120);
+        });
+
+        // コンテキストメニュー（長押し右クリック）防止
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        // ミュート切替
+        this.ui.muteBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          this.sound.toggleMute();
+          this._syncMuteUI();
+        });
+
+        // ゲーム開始ボタン
+        const handleStart = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.sound.unlock();
+          this.startNewGame();
+        };
+        this.ui.startBtn.addEventListener('click', handleStart);
+        this.ui.retryBtn.addEventListener('click', handleStart);
+
+        // PCマウスクリック射撃
+        this.canvas.addEventListener('mousedown', e => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          this.sound.unlock();
+          this._handlePointerFire(e.clientX, e.clientY);
+        });
+
+        // スマホ・タブレット タッチ射撃（マルチタッチ対応）
+        this.canvas.addEventListener('touchstart', e => {
+          e.preventDefault();
+          this.sound.unlock();
+          for (let i = 0; i < e.changedTouches.length; i++) {
+            const touch = e.changedTouches[i];
+            this._handlePointerFire(touch.clientX, touch.clientY);
+          }
+        }, { passive: false });
+
+        // タッチムーブでのスクロール防止
+        this.canvas.addEventListener('touchmove', e => {
+          e.preventDefault();
+        }, { passive: false });
+      }
+
+      _syncMuteUI() {
+        if (this.sound.muted) {
+          this.ui.muteBtn.classList.add('muted');
+          this.ui.muteLabel.textContent = 'MUTED';
+          this.ui.iconOn.style.display = 'none';
+          this.ui.iconOff.style.display = 'block';
+        } else {
+          this.ui.muteBtn.classList.remove('muted');
+          this.ui.muteLabel.textContent = 'SFX ON';
+          this.ui.iconOn.style.display = 'block';
+          this.ui.iconOff.style.display = 'none';
+        }
+      }
+
+      // 画面座標を論理座標へ変換し、迎撃ミサイルを発射
+      _handlePointerFire(clientX, clientY) {
+        if (this.state !== 'PLAYING') return;
+
+        const rect = this.canvas.getBoundingClientRect();
+        const lx = ((clientX - rect.left) / rect.width) * this.LW;
+        let ly = ((clientY - rect.top) / rect.height) * this.LH;
+
+        // 上部HUDエリアや地面すれすれをタップした場合の快適補正
+        const minCeiling = 55;
+        const maxFloor = this.LH - 115;
+        ly = Math.max(minCeiling, Math.min(maxFloor, ly));
+
+        this.fireInterceptor(lx, ly);
+      }
+
+      fireInterceptor(targetX, targetY) {
+        // 残弾があり生存している砲台の中から、目標地点に最も近い砲台を選択
+        let bestBase = null;
+        let bestDist = Infinity;
+
+        for (const base of this.bases) {
+          if (base.alive && base.ammo > 0) {
+            const dx = targetX - base.x;
+            const dy = targetY - base.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestBase = base;
+            }
+          }
+        }
+
+        if (!bestBase) {
+          // 全砲台が弾切れの場合のフィードバック
+          this.sound.playBlip(180, 0.08);
+          this._addFloatingText(targetX, targetY, 'NO AMMO!', '#ff3333');
+          return;
+        }
+
+        bestBase.ammo -= 1;
+        bestBase.flashTimer = 0.12;
+        this.sound.playLaunch(bestBase.id);
+
+        this.interceptors.push({
+          startX: bestBase.x,
+          startY: bestBase.y - 10,
+          x: bestBase.x,
+          y: bestBase.y - 10,
+          targetX,
+          targetY,
+          speed: bestBase.speed,
+          baseId: bestBase.id
+        });
+      }
+
+      // 新規ゲーム開始
+      startNewGame() {
+        this.score = 0;
+        this.wave = 1;
+        this.nextBonusCityScore = 8000;
+        this.bonusCityStock = 0;
+        this._initStructures();
+        this._updateHUD();
+
+        this.ui.startScreen.classList.add('hidden');
+        this.ui.gameoverScreen.classList.add('hidden');
+        this.ui.waveScreen.classList.add('hidden');
+
+        this.startWave(this.wave);
+      }
+
+      // ウェーブ開始設定
+      startWave(waveNum) {
+        this.state = 'PLAYING';
+        this.interceptors = [];
+        this.enemies = [];
+        this.explosions = [];
+        this.ufos = [];
+        this.sparks = [];
+
+        // 砲台は毎ウェーブ修復＆弾薬フル補充
+        this.bases.forEach(b => {
+          b.alive = true;
+          b.ammo = b.maxAmmo;
+        });
+
+        // 次のステージのスタート時に、ストックされているボーナスシティ分だけ破壊された都市を復活させる
+        if (waveNum > 1 && this.bonusCityStock > 0) {
+          let rebuiltCount = 0;
+          while (this.bonusCityStock > 0) {
+            const destroyedCities = this.cities.filter(c => !c.alive);
+            if (destroyedCities.length === 0) break;
+            const targetCity = destroyedCities[Math.floor(Math.random() * destroyedCities.length)];
+            targetCity.alive = true;
+            this.bonusCityStock -= 1;
+            rebuiltCount += 1;
+            this._spawnSparks(targetCity.x, targetCity.y - 16, '#00ff66', 16);
+            this._addFloatingText(targetCity.x, targetCity.y - 34, 'REBUILT!', '#00ff66', 1.1);
+          }
+          if (rebuiltCount > 0) {
+            this.sound.playFanfare();
+          }
+        }
+
+        // 難易度カーブ設計
+        this.enemiesToSpawn = 8 + waveNum * 3; // Wave1: 11発, Wave2: 14発...
+        this.spawnTimer = 0.6;
+        this.maxUfosThisWave = waveNum >= 2 ? Math.min(3, Math.floor(waveNum / 2)) : 0;
+        this.ufoSpawnedThisWave = 0;
+        this.ufoTimer = 5.5;
+
+        this._updateHUD();
+        this._addFloatingText(this.LW * 0.5, this.LH * 0.38, `WAVE ${String(waveNum).padStart(2, '0')}`, '#00ffff', 1.4);
+      }
+
+      // 敵ミサイルのスポーン（一度に2〜4発のサルボで発射）
+      _spawnEnemySalvo() {
+        if (this.enemiesToSpawn <= 0) return;
+
+        const salvoSize = Math.min(this.enemiesToSpawn, 1 + Math.floor(Math.random() * 3));
+        const activeTargets = [
+          ...this.cities.filter(c => c.alive),
+          ...this.bases.filter(b => b.alive)
+        ];
+
+        // もし全滅寸前なら地面のランダム座標を狙う
+        const fallbackTargets = [
+          { x: this.LW * 0.2, y: this.LH - 55 },
+          { x: this.LW * 0.5, y: this.LH - 55 },
+          { x: this.LW * 0.8, y: this.LH - 55 }
+        ];
+        const targetPool = activeTargets.length > 0 ? activeTargets : fallbackTargets;
+
+        // ウェーブに応じた落下速度（論理ピクセル/秒）
+        const baseSpeed = Math.min(230, 68 + this.wave * 11);
+
+        for (let i = 0; i < salvoSize; i++) {
+          this.enemiesToSpawn--;
+          const startX = this.LW * (0.06 + Math.random() * 0.88);
+          const startY = 42;
+          const target = targetPool[Math.floor(Math.random() * targetPool.length)];
+          const canSplit = this.wave >= 2 && Math.random() < Math.min(0.45, 0.14 + this.wave * 0.04);
+
+          this.enemies.push({
+            startX,
+            startY,
+            x: startX,
+            y: startY,
+            targetX: target.x + (Math.random() - 0.5) * 12,
+            targetY: target.y,
+            speed: baseSpeed * (0.88 + Math.random() * 0.26),
+            canSplit,
+            splitY: this.LH * (0.28 + Math.random() * 0.22),
+            isSplitChild: false
+          });
+        }
+      }
+
+      // MIRV（多弾頭分裂ミサイル）の分裂処理
+      _splitEnemyMissile(parent) {
+        this.sound.playSplit();
+        this._spawnSparks(parent.x, parent.y, '#ff00ff', 10);
+
+        const activeTargets = [
+          ...this.cities.filter(c => c.alive),
+          ...this.bases.filter(b => b.alive)
+        ];
+        if (activeTargets.length === 0) return;
+
+        const childrenCount = this.wave >= 5 ? 3 : 2;
+        for (let i = 0; i < childrenCount; i++) {
+          const target = activeTargets[Math.floor(Math.random() * activeTargets.length)];
+          this.enemies.push({
+            startX: parent.x,
+            startY: parent.y,
+            x: parent.x,
+            y: parent.y,
+            targetX: target.x + (Math.random() - 0.5) * 14,
+            targetY: target.y,
+            speed: parent.speed * 1.06,
+            canSplit: false,
+            splitY: 9999,
+            isSplitChild: true
+          });
+        }
+      }
+
+      // ボーナスUFO / ステルス爆撃機のスポーン
+      _spawnUfo() {
+        const fromLeft = Math.random() < 0.5;
+        const y = this.LH * (0.16 + Math.random() * 0.20);
+        const speed = (125 + this.wave * 8) * (fromLeft ? 1 : -1);
+        this.ufos.push({
+          x: fromLeft ? -40 : this.LW + 40,
+          y,
+          vx: speed,
+          dropTimer: 1.4 + Math.random() * 1.2,
+          pulse: 0
+        });
+      }
+
+      // 爆風の生成
+      _createExplosion(x, y, maxRadius = 56, isEnemyImpact = false) {
+        this.sound.playExplosion(isEnemyImpact);
+        this.explosions.push({
+          x,
+          y,
+          radius: 4,
+          maxRadius,
+          growing: true,
+          holdTimer: 0.16,
+          isEnemyImpact,
+          angle: Math.random() * Math.PI
+        });
+        this._spawnSparks(x, y, isEnemyImpact ? '#ff3333' : '#00ffff', isEnemyImpact ? 18 : 12);
+      }
+
+      _spawnSparks(x, y, color, count) {
+        for (let i = 0; i < count; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 40 + Math.random() * 160;
+          this.sparks.push({
+            x,
+            y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            life: 0.35 + Math.random() * 0.35,
+            maxLife: 0.7,
+            color
+          });
+        }
+      }
+
+      _addFloatingText(x, y, text, color = '#00ff66', scale = 1) {
+        this.floatingTexts.push({
+          x,
+          y,
+          text,
+          color,
+          scale,
+          life: 1.15
+        });
+      }
+
+      _addScore(points) {
+        this.score += points;
+
+        // 8,000点ごとにボーナスシティの権利をストック（未破壊でも権利は繰り越し蓄積）
+        while (this.score >= this.nextBonusCityScore) {
+          this.bonusCityStock += 1;
+          this.nextBonusCityScore += 8000;
+          if (this.state === 'PLAYING') {
+            this.sound.playBlip(1174.66, 0.12);
+            this._addFloatingText(this.LW * 0.5, this.LH * 0.28, 'BONUS CITY STOCKED!', '#ffaa00', 1.15);
+          }
+        }
+
+        if (this.score > this.highScore) {
+          this.highScore = this.score;
+          this._saveHighScore();
+        }
+        this._updateHUD();
+      }
+
+      _updateHUD() {
+        this.ui.score.textContent = String(this.score).padStart(6, '0');
+        this.ui.highScore.textContent = String(this.highScore).padStart(6, '0');
+        this.ui.wave.textContent = String(this.wave).padStart(2, '0');
+      }
+
+      // --------------------------------------------------------------------------
+      // メイン更新ループ (dt: 秒)
+      // --------------------------------------------------------------------------
+      update(dt) {
+        // 画面シェイク減衰
+        if (this.shakeTime > 0) {
+          this.shakeTime = Math.max(0, this.shakeTime - dt);
+        }
+
+        // 火花パーティクル更新
+        for (let i = this.sparks.length - 1; i >= 0; i--) {
+          const s = this.sparks[i];
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.life -= dt;
+          if (s.life <= 0) this.sparks.splice(i, 1);
+        }
+
+        // フローティングテキスト更新
+        for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+          const ft = this.floatingTexts[i];
+          ft.y -= 28 * dt;
+          ft.life -= dt;
+          if (ft.life <= 0) this.floatingTexts.splice(i, 1);
+        }
+
+        // 砲台の発射フラッシュ減衰
+        for (const b of this.bases) {
+          if (b.flashTimer > 0) b.flashTimer = Math.max(0, b.flashTimer - dt);
+        }
+
+        if (this.state !== 'PLAYING') {
+          // タイトル画面でも背景の爆風・デモ演出があれば動かす
+          this._updateExplosions(dt);
+          return;
+        }
+
+        // 敵ミサイルのスポーン管理
+        if (this.enemiesToSpawn > 0) {
+          this.spawnTimer -= dt;
+          if (this.spawnTimer <= 0) {
+            this._spawnEnemySalvo();
+            this.spawnTimer = Math.max(1.1, 2.7 - this.wave * 0.14);
+          }
+        }
+
+        // UFOスポーン管理
+        if (this.ufoSpawnedThisWave < this.maxUfosThisWave && this.enemiesToSpawn > 0) {
+          this.ufoTimer -= dt;
+          if (this.ufoTimer <= 0) {
+            this._spawnUfo();
+            this.ufoSpawnedThisWave++;
+            this.ufoTimer = 8.0;
+          }
+        }
+
+        // 1. 迎撃ミサイルの移動
+        for (let i = this.interceptors.length - 1; i >= 0; i--) {
+          const m = this.interceptors[i];
+          const dx = m.targetX - m.x;
+          const dy = m.targetY - m.y;
+          const dist = Math.hypot(dx, dy);
+          const step = m.speed * dt;
+
+          if (dist <= step) {
+            this._createExplosion(m.targetX, m.targetY, 58, false);
+            this.interceptors.splice(i, 1);
+          } else {
+            m.x += (dx / dist) * step;
+            m.y += (dy / dist) * step;
+          }
+        }
+
+        // 2. 爆風の拡大・縮小 & 誘爆判定
+        this._updateExplosions(dt);
+
+        // 3. UFOの移動と爆撃
+        for (let i = this.ufos.length - 1; i >= 0; i--) {
+          const u = this.ufos[i];
+          u.x += u.vx * dt;
+          u.pulse += dt * 8;
+          u.dropTimer -= dt;
+
+          // 画面内で弾を投下
+          if (u.dropTimer <= 0 && u.x > this.LW * 0.12 && u.x < this.LW * 0.88) {
+            u.dropTimer = 2.6;
+            const targets = [...this.cities.filter(c => c.alive), ...this.bases.filter(b => b.alive)];
+            if (targets.length > 0) {
+              const t = targets[Math.floor(Math.random() * targets.length)];
+              this.enemies.push({
+                startX: u.x,
+                startY: u.y + 10,
+                x: u.x,
+                y: u.y + 10,
+                targetX: t.x,
+                targetY: t.y,
+                speed: Math.min(220, 75 + this.wave * 10),
+                canSplit: false,
+                splitY: 9999,
+                isSplitChild: true
+              });
+            }
+          }
+
+          // 爆風との当たり判定
+          let destroyed = false;
+          for (const exp of this.explosions) {
+            if (Math.hypot(u.x - exp.x, u.y - exp.y) <= exp.radius + 20) {
+              destroyed = true;
+              break;
+            }
+          }
+
+          if (destroyed) {
+            const pts = 500;
+            this._addScore(pts);
+            this._createExplosion(u.x, u.y, 68, false);
+            this._addFloatingText(u.x, u.y - 16, `+${pts}`, '#ff00ff', 1.2);
+            this.ufos.splice(i, 1);
+            continue;
+          }
+
+          // 画面外退場
+          if ((u.vx > 0 && u.x > this.LW + 60) || (u.vx < 0 && u.x < -60)) {
+            this.ufos.splice(i, 1);
+          }
+        }
+
+        // 4. 敵ミサイルの移動・分裂・爆風迎撃・着弾判定
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          const e = this.enemies[i];
+          const dx = e.targetX - e.x;
+          const dy = e.targetY - e.y;
+          const dist = Math.hypot(dx, dy);
+          const step = e.speed * dt;
+
+          // 爆風に触れたら撃墜＆誘爆
+          let intercepted = false;
+          for (const exp of this.explosions) {
+            if (Math.hypot(e.x - exp.x, e.y - exp.y) <= exp.radius) {
+              intercepted = true;
+              break;
+            }
+          }
+
+          if (intercepted) {
+            const pts = e.isSplitChild ? 35 : 25;
+            this._addScore(pts);
+            this._createExplosion(e.x, e.y, 44, false);
+            this._addFloatingText(e.x, e.y - 8, `+${pts}`, '#00ffff', 0.9);
+            this.enemies.splice(i, 1);
+            continue;
+          }
+
+          // 空中分裂（MIRV）チェック
+          if (e.canSplit && e.y >= e.splitY) {
+            e.canSplit = false;
+            this._splitEnemyMissile(e);
+            this.enemies.splice(i, 1);
+            continue;
+          }
+
+          // 地上着弾チェック
+          if (dist <= step) {
+            this._handleEnemyGroundImpact(e.targetX, e.targetY);
+            this.enemies.splice(i, 1);
+          } else {
+            e.x += (dx / dist) * step;
+            e.y += (dy / dist) * step;
+          }
+        }
+
+        // 5. 全都市全滅（ゲームオーバー）またはウェーブクリア判定
+        const survivingCities = this.cities.filter(c => c.alive).length;
+        if (survivingCities === 0 && this.explosions.length === 0) {
+          this._triggerGameOver();
+          return;
+        }
+
+        if (
+          survivingCities > 0 &&
+          this.enemiesToSpawn === 0 &&
+          this.enemies.length === 0 &&
+          this.ufos.length === 0 &&
+          this.explosions.length === 0
+        ) {
+          this._triggerWaveClear();
+        }
+      }
+
+      _updateExplosions(dt) {
+        const expandSpeed = 135;
+        const shrinkSpeed = 95;
+
+        for (let i = this.explosions.length - 1; i >= 0; i--) {
+          const exp = this.explosions[i];
+          exp.angle += dt * 2.5;
+
+          if (exp.growing) {
+            exp.radius += expandSpeed * dt;
+            if (exp.radius >= exp.maxRadius) {
+              exp.radius = exp.maxRadius;
+              exp.growing = false;
+            }
+          } else if (exp.holdTimer > 0) {
+            exp.holdTimer -= dt;
+          } else {
+            exp.radius -= shrinkSpeed * dt;
+            if (exp.radius <= 0) {
+              this.explosions.splice(i, 1);
+            }
+          }
+        }
+      }
+
+      // 敵ミサイル地上着弾時の都市・砲台破壊処理
+      _handleEnemyGroundImpact(impactX, impactY) {
+        this._createExplosion(impactX, impactY, 64, true);
+        this.shakeTime = 0.35;
+        this.shakeIntensity = 9;
+
+        const hitThreshold = Math.max(24, Math.min(38, this.LW * 0.042));
+
+        // 都市への直撃判定
+        for (const city of this.cities) {
+          if (city.alive && Math.abs(city.x - impactX) < hitThreshold) {
+            city.alive = false;
+            this._addFloatingText(city.x, city.y - 26, 'CITY LOST!', '#ff3333', 1.15);
+          }
+        }
+
+        // 砲台への直撃判定（残弾喪失＆基地破壊）
+        for (const base of this.bases) {
+          if (base.alive && Math.abs(base.x - impactX) < hitThreshold) {
+            base.alive = false;
+            base.ammo = 0;
+            this._addFloatingText(base.x, base.y - 26, 'BASE DESTROYED!', '#ffaa00', 1.05);
+          }
+        }
+      }
+
+      // ウェーブクリア＆ボーナス集計演出
+      _triggerWaveClear() {
+        this.state = 'WAVE_CLEAR';
+        this.sound.playFanfare();
+
+        const remainingAmmo = this.bases.reduce((sum, b) => sum + (b.alive ? b.ammo : 0), 0);
+        const survivingCities = this.cities.filter(c => c.alive).length;
+
+        const ammoPoints = remainingAmmo * 5 * this.wave;
+        const cityPoints = survivingCities * 100 * this.wave;
+
+        this.ui.waveClearTitle.textContent = `WAVE ${String(this.wave).padStart(2, '0')} CLEAR`;
+        this.ui.tallyAmmoCount.textContent = remainingAmmo;
+        this.ui.tallyAmmoScore.textContent = `+${ammoPoints}`;
+        this.ui.tallyCityCount.textContent = survivingCities;
+        this.ui.tallyCityScore.textContent = `+${cityPoints}`;
+
+        this._addScore(ammoPoints + cityPoints);
+
+        // 次のステージ開始時に再建される予定の都市数を計算（ストック数と破壊都市数の少ない方）
+        const destroyedCount = this.cities.filter(c => !c.alive).length;
+        const scheduledRebuilds = Math.min(this.bonusCityStock, destroyedCount);
+
+        if (scheduledRebuilds > 0) {
+          this.ui.bonusCityAlert.textContent = scheduledRebuilds === 1
+            ? '★ BONUS CITY REBUILT NEXT WAVE! ★'
+            : `★ BONUS CITIES REBUILT x${scheduledRebuilds} NEXT WAVE! ★`;
+          this.ui.bonusCityAlert.style.display = 'inline-block';
+        } else {
+          this.ui.bonusCityAlert.style.display = 'none';
+        }
+
+        this.ui.waveScreen.classList.remove('hidden');
+
+        // 3.2秒後に次のウェーブへ自動移行（startWave内で実際に都市が復活する）
+        setTimeout(() => {
+          if (this.state === 'WAVE_CLEAR') {
+            this.ui.waveScreen.classList.add('hidden');
+            this.wave += 1;
+            this.startWave(this.wave);
+          }
+        }, 3200);
+      }
+
+      _triggerGameOver() {
+        this.state = 'GAME_OVER';
+        this.sound.playGameOver();
+
+        this.ui.finalScore.textContent = String(this.score).padStart(6, '0');
+        this.ui.finalWave.textContent = String(this.wave).padStart(2, '0');
+        this.ui.newRecordBadge.style.display = (this.score > 0 && this.score >= this.highScore) ? 'inline-block' : 'none';
+        this.ui.gameoverScreen.classList.remove('hidden');
+      }
+
+      // --------------------------------------------------------------------------
+      // ベクタースキャン（ワイヤーフレーム）描画パイプライン
+      // --------------------------------------------------------------------------
+      render() {
+        const ctx = this.ctx;
+        ctx.save();
+
+        // 漆黒背景クリア
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+        // 論理座標系へのスケーリング + 画面シェイク適用
+        ctx.scale(this.scale, this.scale);
+        if (this.shakeTime > 0) {
+          const sx = (Math.random() - 0.5) * 2 * this.shakeIntensity;
+          const sy = (Math.random() - 0.5) * 2 * this.shakeIntensity;
+          ctx.translate(sx, sy);
+        }
+
+        // 背景の微細なレーダーグリッド（ベクターオシロスコープ感）
+        this._drawBackgroundGrid(ctx);
+
+        // 地上地形・都市・迎撃砲台の描画
+        this._drawTerrainAndStructures(ctx);
+
+        // 敵ミサイルのレーザー軌跡と弾頭
+        this._drawEnemyMissiles(ctx);
+
+        // UFOのワイヤーフレーム描画
+        this._drawUfos(ctx);
+
+        // 迎撃ミサイルのレーザー軌跡とターゲットクロスヘア
+        this._drawInterceptors(ctx);
+
+        // 同心円ワイヤーフレーム爆風
+        this._drawExplosions(ctx);
+
+        // 火花パーティクル & スコアポップアップ
+        this._drawSparksAndTexts(ctx);
+
+        ctx.restore();
+      }
+
+      _drawBackgroundGrid(ctx) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(0, 255, 102, 0.06)';
+        ctx.lineWidth = 1;
+
+        const step = 80;
+        for (let x = step; x < this.LW; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 45);
+          ctx.lineTo(x, this.LH - 55);
+          ctx.stroke();
+        }
+        for (let y = 100; y < this.LH - 55; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(this.LW, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      _drawTerrainAndStructures(ctx) {
+        const groundY = this.LH - 55;
+        const unitScale = Math.min(1, Math.max(0.58, this.LW / 780));
+
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        // 1. 地平線ワイヤーフレームライン（砲台部分は台座状に隆起）
+        ctx.strokeStyle = '#00ff66';
+        ctx.shadowColor = '#00ff66';
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2.2;
+
+        ctx.beginPath();
+        ctx.moveTo(0, groundY);
+        for (const base of this.bases) {
+          const bw = 34 * unitScale;
+          ctx.lineTo(base.x - bw - 10 * unitScale, groundY);
+          ctx.lineTo(base.x - bw, groundY - 12);
+          ctx.lineTo(base.x + bw, groundY - 12);
+          ctx.lineTo(base.x + bw + 10 * unitScale, groundY);
+        }
+        ctx.lineTo(this.LW, groundY);
+        ctx.stroke();
+
+        // 地中のサブワイヤーライン
+        ctx.strokeStyle = 'rgba(0, 255, 102, 0.25)';
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, groundY + 14);
+        ctx.lineTo(this.LW, groundY + 14);
+        ctx.stroke();
+
+        // 2. 6つの防衛都市（ワイヤーフレーム建築物）
+        for (const city of this.cities) {
+          ctx.save();
+          ctx.translate(city.x, city.y);
+          ctx.scale(unitScale, unitScale);
+
+          if (city.alive) {
+            ctx.strokeStyle = '#00ff66';
+            ctx.shadowColor = '#00ff66';
+            ctx.shadowBlur = 10;
+            ctx.lineWidth = 1.8;
+
+            // 都市のシルエット（高層ビル＋ドーム＋アンテナ）
+            ctx.beginPath();
+            ctx.moveTo(-24, 0);
+            ctx.lineTo(-24, -14);
+            ctx.lineTo(-16, -14);
+            ctx.lineTo(-16, -26);
+            ctx.lineTo(-8, -26);
+            ctx.lineTo(-8, -18);
+            // 中央ドーム
+            ctx.arc(0, -18, 8, Math.PI, 0, false);
+            ctx.lineTo(8, -32);
+            ctx.lineTo(15, -32);
+            ctx.lineTo(15, -16);
+            ctx.lineTo(24, -16);
+            ctx.lineTo(24, 0);
+            ctx.stroke();
+
+            // アンテナ尖塔
+            ctx.beginPath();
+            ctx.moveTo(11.5, -32);
+            ctx.lineTo(11.5, -40);
+            ctx.stroke();
+          } else {
+            // 破壊された都市のクレーター・瓦礫ワイヤーフレーム
+            ctx.strokeStyle = '#ff3333';
+            ctx.shadowColor = '#ff3333';
+            ctx.shadowBlur = 6;
+            ctx.lineWidth = 1.4;
+
+            ctx.beginPath();
+            ctx.moveTo(-22, 0);
+            ctx.lineTo(-14, -6);
+            ctx.lineTo(-6, -2);
+            ctx.lineTo(2, -8);
+            ctx.lineTo(10, -3);
+            ctx.lineTo(20, 0);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 3. 3つの迎撃ミサイル基地（砲台＋残弾ピラミッド＋数値）
+        for (const base of this.bases) {
+          ctx.save();
+          ctx.translate(base.x, base.y);
+          ctx.scale(unitScale, unitScale);
+
+          if (base.alive) {
+            const isFlashing = base.flashTimer > 0;
+            ctx.strokeStyle = isFlashing ? '#ffffff' : '#00ffff';
+            ctx.shadowColor = '#00ffff';
+            ctx.shadowBlur = isFlashing ? 18 : 10;
+            ctx.lineWidth = 2;
+
+            // 砲台タレットのワイヤーフレーム
+            ctx.beginPath();
+            ctx.moveTo(-24, 0);
+            ctx.lineTo(-12, -16);
+            ctx.lineTo(12, -16);
+            ctx.lineTo(24, 0);
+            ctx.moveTo(-4, -16);
+            ctx.lineTo(0, -24);
+            ctx.lineTo(4, -16);
+            ctx.stroke();
+
+            // 残弾ピラミッドアイコン（最大10発を4段三角配置）
+            const rows = [
+              [{ x: 0, y: 12 }],
+              [{ x: -6, y: 20 }, { x: 6, y: 20 }],
+              [{ x: -12, y: 28 }, { x: 0, y: 28 }, { x: 12, y: 28 }],
+              [{ x: -18, y: 36 }, { x: -6, y: 36 }, { x: 6, y: 36 }, { x: 18, y: 36 }]
+            ];
+            const flatIcons = rows.flat();
+
+            ctx.strokeStyle = '#00ffff';
+            ctx.lineWidth = 1.5;
+            for (let i = 0; i < base.ammo && i < flatIcons.length; i++) {
+              const ic = flatIcons[i];
+              ctx.beginPath();
+              ctx.moveTo(ic.x, ic.y - 3);
+              ctx.lineTo(ic.x - 2.5, ic.y + 3);
+              ctx.lineTo(ic.x + 2.5, ic.y + 3);
+              ctx.closePath();
+              ctx.stroke();
+            }
+
+            // 残弾数テキスト（残弾少時はオレンジ警告）
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = base.ammo === 0 ? '#ff3333' : (base.ammo <= 3 ? '#ffaa00' : '#00ffff');
+            ctx.font = 'bold 13px "Share Tech Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(base.ammo === 0 ? 'OUT' : String(base.ammo).padStart(2, '0'), 0, 52);
+          } else {
+            // 破壊された砲台
+            ctx.strokeStyle = '#ff3333';
+            ctx.shadowColor = '#ff3333';
+            ctx.shadowBlur = 8;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(-22, 0);
+            ctx.lineTo(-8, -9);
+            ctx.lineTo(0, -3);
+            ctx.lineTo(10, -10);
+            ctx.lineTo(22, 0);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      _drawEnemyMissiles(ctx) {
+        ctx.save();
+        for (const e of this.enemies) {
+          const isMirv = e.canSplit || e.isSplitChild;
+          const trailColor = isMirv ? '#ff00ff' : '#ff3333';
+
+          // 軌跡レーザー線
+          ctx.strokeStyle = trailColor;
+          ctx.shadowColor = trailColor;
+          ctx.shadowBlur = 8;
+          ctx.lineWidth = 1.8;
+
+          ctx.beginPath();
+          ctx.moveTo(e.startX, e.startY);
+          ctx.lineTo(e.x, e.y);
+          ctx.stroke();
+
+          // 弾頭の輝点（ダイヤモンド型ワイヤー）
+          ctx.strokeStyle = '#ffffff';
+          ctx.shadowColor = '#ffffff';
+          ctx.shadowBlur = 12;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(e.x, e.y - 4);
+          ctx.lineTo(e.x + 4, e.y);
+          ctx.lineTo(e.x, e.y + 4);
+          ctx.lineTo(e.x - 4, e.y);
+          ctx.closePath();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      _drawUfos(ctx) {
+        ctx.save();
+        for (const u of this.ufos) {
+          ctx.save();
+          ctx.translate(u.x, u.y);
+
+          ctx.strokeStyle = '#ff00ff';
+          ctx.shadowColor = '#ff00ff';
+          ctx.shadowBlur = 12;
+          ctx.lineWidth = 2;
+
+          // クラシックなワイヤーフレーム円盤シルエット
+          ctx.beginPath();
+          ctx.moveTo(-22, 0);
+          ctx.lineTo(-10, -7);
+          ctx.lineTo(10, -7);
+          ctx.lineTo(22, 0);
+          ctx.lineTo(10, 7);
+          ctx.lineTo(-10, 7);
+          ctx.closePath();
+          ctx.stroke();
+
+          // 上部ドーム
+          ctx.beginPath();
+          ctx.arc(0, -7, 7, Math.PI, 0, false);
+          ctx.stroke();
+
+          // 点滅コア
+          if (Math.sin(u.pulse) > 0) {
+            ctx.strokeStyle = '#00ffff';
+            ctx.beginPath();
+            ctx.moveTo(-12, 0);
+            ctx.lineTo(12, 0);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      _drawInterceptors(ctx) {
+        ctx.save();
+        for (const m of this.interceptors) {
+          // 目標地点のクロスヘア（×印）
+          ctx.strokeStyle = '#00ffff';
+          ctx.shadowColor = '#00ffff';
+          ctx.shadowBlur = 10;
+          ctx.lineWidth = 1.8;
+
+          const cs = 6;
+          ctx.beginPath();
+          ctx.moveTo(m.targetX - cs, m.targetY - cs);
+          ctx.lineTo(m.targetX + cs, m.targetY + cs);
+          ctx.moveTo(m.targetX + cs, m.targetY - cs);
+          ctx.lineTo(m.targetX - cs, m.targetY + cs);
+          ctx.stroke();
+
+          // 迎撃ミサイルのレーザー軌跡
+          ctx.strokeStyle = '#00ffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(m.startX, m.startY);
+          ctx.lineTo(m.x, m.y);
+          ctx.stroke();
+
+          // 弾頭フラッシュ
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(m.x - 2, m.y - 2, 4, 4);
+        }
+        ctx.restore();
+      }
+
+      _drawExplosions(ctx) {
+        ctx.save();
+        for (const exp of this.explosions) {
+          const outerColor = exp.isEnemyImpact ? '#ff3333' : '#00ffff';
+          const innerColor = exp.isEnemyImpact ? '#ffaa00' : '#ff00ff';
+
+          // 外周のワイヤーフレームリング
+          ctx.strokeStyle = outerColor;
+          ctx.shadowColor = outerColor;
+          ctx.shadowBlur = 14;
+          ctx.lineWidth = 2.2;
+
+          ctx.beginPath();
+          ctx.arc(exp.x, exp.y, exp.radius, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // 中間リング
+          if (exp.radius > 10) {
+            ctx.strokeStyle = innerColor;
+            ctx.shadowColor = innerColor;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(exp.x, exp.y, exp.radius * 0.65, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // 中心の回転多角形エネルギーコア
+          if (exp.radius > 16) {
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.2;
+            const rCore = exp.radius * 0.35;
+            ctx.beginPath();
+            for (let k = 0; k < 6; k++) {
+              const a = exp.angle + (k * Math.PI) / 3;
+              const px = exp.x + Math.cos(a) * rCore;
+              const py = exp.y + Math.sin(a) * rCore;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      _drawSparksAndTexts(ctx) {
+        ctx.save();
+        // 火花線
+        for (const s of this.sparks) {
+          ctx.strokeStyle = s.color;
+          ctx.globalAlpha = Math.max(0, s.life / s.maxLife);
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(s.x, s.y);
+          ctx.lineTo(s.x - s.vx * 0.03, s.y - s.vy * 0.03);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+
+        // スコア・警告テキスト
+        ctx.textAlign = 'center';
+        for (const ft of this.floatingTexts) {
+          ctx.globalAlpha = Math.min(1, ft.life * 1.4);
+          ctx.fillStyle = ft.color;
+          ctx.shadowColor = ft.color;
+          ctx.shadowBlur = 8;
+          ctx.font = `bold ${Math.round(16 * ft.scale)}px "Share Tech Mono", monospace`;
+          ctx.fillText(ft.text, ft.x, ft.y);
+        }
+        ctx.restore();
+      }
+
+      // アニメーションループ開始
+      startLoop() {
+        const tick = now => {
+          if (!this.lastTime) this.lastTime = now;
+          const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+          this.lastTime = now;
+
+          this.update(dt);
+          this.render();
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }
+    }
+
+    // ウィンドウ読み込み完了後に起動
+    window.onload = function () {
+      const game = new VectorMissileCommand();
+      game.startLoop();
+    };
+  </script>
+</body>
+</html>
