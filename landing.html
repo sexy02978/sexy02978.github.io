@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Vector Lander - Hardcore Mode (0.8)</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; font-family: monospace; }
+        canvas { display: block; }
+        #ui { position: absolute; top: 12px; left: 12px; color: #0f0; pointer-events: none; text-shadow: 0 0 5px #0f0; font-size: 16px; line-height: 1.4; }
+        .danger { color: #f33; text-shadow: 0 0 5px #f00; }
+        .safe { color: #0f0; text-shadow: 0 0 5px #0f0; }
+        #start-screen {
+            position: absolute; width: 100%; height: 100%; background: rgba(0,0,0,0.92);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            color: #0ff; z-index: 100; text-align: center;
+        }
+        button {
+            padding: 15px 30px; background: none; border: 2px solid #0ff; color: #0ff;
+            font-family: monospace; font-size: 20px; cursor: pointer; margin-top: 25px;
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.3);
+        }
+        button:active { background: rgba(0, 255, 255, 0.2); }
+    </style>
+</head>
+<body>
+    <div id="start-screen">
+        <div style="font-size: 28px; font-weight: bold; letter-spacing: 2px; text-shadow: 0 0 10px #0ff;">VECTOR LANDER</div>
+        <div style="font-size: 14px; margin-top: 12px; color: #fff;">TILT DEVICE TO STEER / HOLD TO THRUST</div>
+        <div style="font-size: 13px; color: #f44; margin-top: 8px;">HARDCORE LIMIT: H-SPD &lt; 0.8 / V-SPD &lt; 1.2</div>
+        <button id="start-btn">SYSTEM START</button>
+    </div>
+
+    <div id="ui">
+        MISSION: <span id="mission">1</span><br>
+        FUEL : <span id="fuel">1000</span><br>
+        H-SPD: <span id="h-speed" class="danger">0.00</span> <span style="font-size:12px; color:#888;">(&lt;0.80)</span><br>
+        V-SPD: <span id="v-speed" class="safe">0.00</span> <span style="font-size:12px; color:#888;">(&lt;1.20)</span>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(freq, dur, type='triangle', vol=0.1) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + dur);
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + dur);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + dur);
+}
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const missionElement = document.getElementById('mission');
+const fuelElement = document.getElementById('fuel');
+const hSpeedElement = document.getElementById('h-speed');
+const vSpeedElement = document.getElementById('v-speed');
+const startScreen = document.getElementById('start-screen');
+const startBtn = document.getElementById('start-btn');
+
+let width, height;
+let ship, terrain = [], landingPad = {}, debris = [];
+// ゲーム状態: 'STANDBY' (発進待機), 'PLAYING' (プレイ中), 'GAMEOVER' (着陸/墜落結果)
+let gameState = 'STANDBY';
+let message = "", subMessage = "";
+let gameOverTime = 0; // 誤タップ防止用のタイムスタンプ
+let mission = 1;
+let fuel = 1000, isThrusting = false;
+let deviceAngle = 0, keyAngle = 0;
+let hasGyro = false;
+
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+    if (terrain.length === 0) generateTerrain();
+    if (!ship) resetShip();
+}
+window.addEventListener('resize', resize);
+
+function generateTerrain() {
+    terrain = [];
+    const segments = 12;
+    const padIndex = Math.floor(Math.random() * (segments - 4)) + 2;
+    for (let i = 0; i <= segments; i++) {
+        let x = (width / segments) * i;
+        let y = height - (Math.random() * height * 0.25) - 70;
+        if (i === padIndex || i === padIndex + 1) {
+            y = (i === padIndex) ? y : terrain[i-1].y;
+            if (i === padIndex + 1) landingPad = { x1: terrain[i-1].x, x2: x, y: y };
+        }
+        terrain.push({x, y});
+    }
+}
+
+function resetShip() {
+    ship = { x: width * 0.2, y: 70, vx: 1.0, vy: 0, angle: 0, history: [] };
+    debris = [];
+    fuel = 1000;
+    isThrusting = false;
+    gameState = 'STANDBY'; // いきなり落とさず待機状態にする
+    message = "";
+    subMessage = "";
+    updateUI();
+}
+
+function handleOrientation(event) {
+    if (event.gamma === null) return;
+    hasGyro = true;
+    let tilt = event.gamma; 
+    if (window.orientation === 90) tilt = -event.beta;
+    if (window.orientation === -90) tilt = event.beta;
+    deviceAngle = (tilt || 0) * (Math.PI / 180);
+}
+
+// PCデバッグ・キーボード操作対応
+const keys = {};
+window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+    if (e.code === 'Space' || e.code === 'ArrowUp') handleInputStart();
+});
+window.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+    if (e.code === 'Space' || e.code === 'ArrowUp') isThrusting = false;
+});
+
+startBtn.addEventListener('click', async () => {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+            await DeviceOrientationEvent.requestPermission();
+        } catch (e) { console.log(e); }
+    }
+    window.addEventListener('deviceorientation', handleOrientation);
+    startScreen.style.display = 'none';
+    audioCtx.resume();
+    resize();
+    generateTerrain();
+    resetShip();
+    loop();
+});
+
+function handleInputStart() {
+    if (gameState === 'GAMEOVER') {
+        // 結果表示から0.8秒間は誤タップ（逆噴射の押しっぱなし）を無効化
+        if (Date.now() - gameOverTime < 800) return;
+
+        if (message === "PERFECT LANDING!") {
+            mission++;
+            generateTerrain();
+        }
+        resetShip();
+    } else if (gameState === 'STANDBY') {
+        // 待機状態からタップで発進！
+        gameState = 'PLAYING';
+        isThrusting = true;
+        playSound(300, 0.15, 'sine', 0.1);
+    } else if (gameState === 'PLAYING') {
+        isThrusting = true;
+    }
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    handleInputStart();
+});
+window.addEventListener('pointerup', () => { isThrusting = false; });
+
+function createExplosion(x, y) {
+    debris = [];
+    for (let i = 0; i < 12; i++) {
+        const ang = (Math.PI * 2 / 12) * i + Math.random() * 0.3;
+        const spd = 1 + Math.random() * 3;
+        debris.push({
+            x: x, y: y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 1,
+            len: 6 + Math.random() * 8,
+            rot: Math.random() * Math.PI,
+            vrot: (Math.random() - 0.5) * 0.2
+        });
+    }
+}
+
+function updateUI() {
+    missionElement.innerText = mission;
+    fuelElement.innerText = Math.max(0, fuel);
+    
+    const hSpd = Math.abs(ship.vx);
+    const vSpd = Math.abs(ship.vy);
+    hSpeedElement.innerText = hSpd.toFixed(2);
+    vSpeedElement.innerText = vSpd.toFixed(2);
+
+    // 制限速度内なら緑、オーバーなら赤にリアルタイム変化
+    hSpeedElement.className = (hSpd < 0.8) ? 'safe' : 'danger';
+    vSpeedElement.className = (vSpd < 1.2) ? 'safe' : 'danger';
+}
+
+function update() {
+    // 破片アニメーションはゲームオーバー後も動かす
+    debris.forEach(d => {
+        d.x += d.vx;
+        d.y += d.vy;
+        d.vy += 0.03;
+        d.rot += d.vrot;
+    });
+
+    // キーボード傾き補助
+    if (keys['ArrowLeft'] || keys['KeyA']) keyAngle -= 0.04;
+    if (keys['ArrowRight'] || keys['KeyD']) keyAngle += 0.04;
+
+    if (gameState === 'STANDBY') {
+        // 待機中も傾きだけはリアルタイムに反映（水平の目安にするため）
+        ship.angle = hasGyro ? deviceAngle : keyAngle;
+        return;
+    }
+
+    if (gameState !== 'PLAYING') return;
+
+    ship.angle = hasGyro ? deviceAngle : keyAngle;
+    ship.vy += 0.04;
+
+    if (isThrusting && fuel > 0) {
+        const power = 0.12;
+        ship.vx += Math.sin(ship.angle) * power;
+        ship.vy -= Math.cos(ship.angle) * power;
+        fuel -= 3;
+        if (Math.random() > 0.6) playSound(120 + Math.random()*50, 0.1, 'sawtooth', 0.05);
+    }
+
+    ship.x += ship.vx;
+    ship.y += ship.vy;
+    ship.history.push({x: ship.x, y: ship.y});
+    if (ship.history.length > 25) ship.history.shift();
+
+    // 地形との当たり判定（線分の傾きも考慮した正確な高さ計算）
+    for (let i = 0; i < terrain.length - 1; i++) {
+        const p1 = terrain[i];
+        const p2 = terrain[i+1];
+        if (ship.x >= p1.x && ship.x <= p2.x) {
+            const t = (ship.x - p1.x) / (p2.x - p1.x);
+            const groundY = p1.y + t * (p2.y - p1.y);
+            if (ship.y >= groundY - 10) {
+                ship.y = groundY - 10;
+                checkLanding();
+                break;
+            }
+        }
+    }
+
+    if (ship.x < 0 || ship.x > width || ship.y < 0) {
+        gameState = 'GAMEOVER';
+        gameOverTime = Date.now();
+        message = "LOST IN SPACE";
+        subMessage = "OUT OF RADAR RANGE";
+        playSound(80, 0.6, 'sawtooth', 0.2);
+    }
+
+    updateUI();
+}
+
+function checkLanding() {
+    gameState = 'GAMEOVER';
+    gameOverTime = Date.now();
+    isThrusting = false;
+
+    const vSpeed = Math.abs(ship.vy);
+    const hSpeed = Math.abs(ship.vx);
+    const angleErr = Math.abs(ship.angle);
+    const onPad = (ship.x >= landingPad.x1 + 8 && ship.x <= landingPad.x2 - 8);
+
+    if (onPad && vSpeed < 1.2 && hSpeed < 0.8 && angleErr < 0.2) {
+        message = "PERFECT LANDING!";
+        subMessage = `FUEL BONUS: +${fuel}`;
+        playSound(880, 0.6);
+    } else {
+        message = "CRASHED!";
+        createExplosion(ship.x, ship.y);
+        playSound(60, 0.8, 'square', 0.3);
+        
+        // 失敗原因を具体的に表示
+        if (!onPad) subMessage = "MISSED THE LANDING PAD";
+        else if (hSpeed >= 0.8) subMessage = `TOO FAST HORIZONTALLY (${hSpeed.toFixed(2)})`;
+        else if (vSpeed >= 1.2) subMessage = `TOO FAST VERTICALLY (${vSpeed.toFixed(2)})`;
+        else subMessage = "BAD LANDING ANGLE";
+    }
+}
+
+function draw() {
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, width, height);
+
+    // 地形の描画
+    ctx.beginPath(); ctx.strokeStyle = '#0f0'; ctx.lineWidth = 1.5;
+    ctx.moveTo(terrain[0].x, terrain[0].y);
+    terrain.forEach(p => ctx.lineTo(p.x, p.y));
+    ctx.stroke();
+
+    // 着陸パッドの強調描画（黄色く太く＋ターゲット表記）
+    if (landingPad.x1 !== undefined) {
+        ctx.save();
+        ctx.strokeStyle = '#ff0';
+        ctx.lineWidth = 4;
+        ctx.shadowColor = '#ff0';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.moveTo(landingPad.x1, landingPad.y);
+        ctx.lineTo(landingPad.x2, landingPad.y);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ff0';
+        ctx.font = '12px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('▼ PAD ▼', (landingPad.x1 + landingPad.x2) / 2, landingPad.y + 16);
+        ctx.restore();
+    }
+
+    // 航跡の描画
+    if (ship.history.length > 1) {
+        ctx.beginPath(); ctx.strokeStyle = 'rgba(0, 255, 255, 0.3)';
+        ctx.moveTo(ship.history[0].x, ship.history[0].y);
+        ship.history.forEach(p => ctx.lineTo(p.x, p.y));
+        ctx.stroke();
+    }
+
+    // 自機の描画（クラッシュ時は非表示にして破片を描画）
+    if (message !== "CRASHED!") {
+        ctx.save();
+        ctx.translate(ship.x, ship.y);
+        ctx.rotate(ship.angle);
+        ctx.strokeStyle = '#0ff'; ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -12); ctx.lineTo(10, 10); ctx.lineTo(-10, 10); ctx.closePath();
+        ctx.stroke();
+        
+        if (isThrusting && fuel > 0 && gameState === 'PLAYING') {
+            ctx.strokeStyle = '#f80'; ctx.beginPath();
+            ctx.moveTo(-5, 10); ctx.lineTo(0, 22 + Math.random()*6); ctx.lineTo(5, 10); ctx.stroke();
+        }
+        ctx.restore();
+    } else {
+        // ワイヤーフレーム破片の描画
+        ctx.strokeStyle = '#0ff'; ctx.lineWidth = 1.5;
+        debris.forEach(d => {
+            ctx.save();
+            ctx.translate(d.x, d.y);
+            ctx.rotate(d.rot);
+            ctx.beginPath();
+            ctx.moveTo(-d.len/2, 0); ctx.lineTo(d.len/2, 0);
+            ctx.stroke();
+            ctx.restore();
+        });
+    }
+
+    // 発進待機中（一区切り）のオーバーレイ表示
+    if (gameState === 'STANDBY') {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fillRect(0, 0, width, height);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#0ff';
+        ctx.font = 'bold 22px monospace';
+        ctx.fillText(`MISSION ${mission} - READY`, width/2, height/2 - 20);
+        ctx.fillStyle = '#fff';
+        ctx.font = '15px monospace';
+        ctx.fillText('LEVEL YOUR DEVICE & TAP TO LAUNCH', width/2, height/2 + 15);
+    }
+
+    // 結果画面のオーバーレイ表示
+    if (gameState === 'GAMEOVER') {
+        ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(0,0,width,height);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = message.includes("PERFECT") ? '#0f0' : '#f33';
+        ctx.font = 'bold 26px monospace';
+        ctx.fillText(message, width/2, height/2 - 25);
+
+        ctx.fillStyle = '#ff0';
+        ctx.font = '14px monospace';
+        ctx.fillText(subMessage, width/2, height/2 + 10);
+        
+        // 0.8秒経過後にリトライ案内を表示
+        if (Date.now() - gameOverTime >= 800) {
+            ctx.fillStyle = '#fff'; ctx.font = '16px monospace';
+            const nextText = (message === "PERFECT LANDING!") ? "TAP FOR NEXT MISSION" : "TAP TO STAND BY";
+            ctx.fillText(nextText, width/2, height/2 + 55);
+        }
+    }
+}
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+</script>
+</body>
+</html>
