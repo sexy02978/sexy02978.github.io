@@ -1,0 +1,1804 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>VECTOR SURVIVOR // WIREFRAME</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #030508;
+      color: #e0f7fa;
+      font-family: 'Courier New', Courier, monospace;
+      touch-action: none;
+    }
+    #game-wrapper {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #030508;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* HUD */
+    #hud {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      padding: 10px 14px;
+      pointer-events: none;
+      z-index: 10;
+    }
+    #xp-bar-container {
+      width: 100%;
+      height: 10px;
+      border: 1.5px solid #26e6ff;
+      background: rgba(3, 5, 8, 0.85);
+      box-shadow: 0 0 8px rgba(38, 230, 255, 0.5);
+      margin-bottom: 8px;
+      position: relative;
+    }
+    #xp-bar-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #00b8d4, #26e6ff);
+      box-shadow: 0 0 10px #26e6ff;
+      transition: width 0.08s linear;
+    }
+    #hud-top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: clamp(13px, 2.2vw, 18px);
+      font-weight: bold;
+      letter-spacing: 1px;
+    }
+    .hud-lv {
+      color: #39ff14;
+      text-shadow: 0 0 8px rgba(57, 255, 20, 0.7);
+    }
+    .hud-timer {
+      color: #ffffff;
+      text-shadow: 0 0 8px rgba(255, 255, 255, 0.6);
+    }
+    .hud-score {
+      color: #ffaa00;
+      text-shadow: 0 0 8px rgba(255, 170, 0, 0.7);
+    }
+    #hud-sub-row {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      margin-top: 6px;
+      min-height: 22px;
+      gap: 4px;
+      position: relative;
+    }
+    #magnet-status {
+      display: none;
+      color: #26e6ff;
+      font-size: clamp(12px, 2vw, 16px);
+      font-weight: bold;
+      letter-spacing: 1.5px;
+      text-shadow: 0 0 10px #26e6ff;
+      animation: pulseText 0.6s infinite alternate;
+    }
+    #secret-status {
+      display: none;
+      color: #ffea00;
+      font-size: clamp(12px, 2vw, 16px);
+      font-weight: bold;
+      letter-spacing: 1.5px;
+      text-shadow: 0 0 10px #ffea00;
+      animation: pulseText 0.5s infinite alternate;
+    }
+    @keyframes pulseText {
+      from { opacity: 0.75; }
+      to { opacity: 1; }
+    }
+
+    /* Controls (Top Right) */
+    #top-controls {
+      position: absolute;
+      top: 44px;
+      right: 14px;
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+    }
+    .mini-btn {
+      background: rgba(3, 5, 8, 0.8);
+      border: 1px solid #26e6ff;
+      color: #26e6ff;
+      font-family: inherit;
+      font-size: 11px;
+      padding: 4px 8px;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .mini-btn:hover {
+      background: #26e6ff;
+      color: #030508;
+    }
+
+    /* Overlay Screens */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(3, 5, 8, 0.82);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+      z-index: 30;
+      text-align: center;
+    }
+    .hidden {
+      display: none !important;
+    }
+    .title-box {
+      border: 2px solid #26e6ff;
+      box-shadow: 0 0 25px rgba(38, 230, 255, 0.35), inset 0 0 20px rgba(38, 230, 255, 0.15);
+      padding: 28px 32px;
+      max-width: 480px;
+      width: 100%;
+      background: rgba(5, 10, 14, 0.92);
+    }
+    h1 {
+      font-size: clamp(22px, 4.5vw, 34px);
+      color: #39ff14;
+      text-shadow: 0 0 12px rgba(57, 255, 20, 0.8);
+      letter-spacing: 3px;
+      margin-bottom: 10px;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: #26e6ff;
+      letter-spacing: 2px;
+      margin-bottom: 22px;
+    }
+    .controls-info {
+      font-size: 12px;
+      color: #90caf9;
+      line-height: 1.7;
+      margin-bottom: 24px;
+      border-top: 1px solid #132a24;
+      border-bottom: 1px solid #132a24;
+      padding: 12px 0;
+    }
+    .action-btn {
+      background: transparent;
+      border: 2px solid #39ff14;
+      color: #39ff14;
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: bold;
+      letter-spacing: 2px;
+      padding: 12px 28px;
+      cursor: pointer;
+      box-shadow: 0 0 15px rgba(57, 255, 20, 0.4);
+      transition: all 0.15s;
+    }
+    .action-btn:hover, .action-btn:active {
+      background: #39ff14;
+      color: #030508;
+      box-shadow: 0 0 25px rgba(57, 255, 20, 0.9);
+    }
+
+    /* Level Up Cards */
+    #upgrade-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+      max-width: 460px;
+      margin-top: 16px;
+    }
+    .upgrade-card {
+      border: 1.5px solid #26e6ff;
+      background: rgba(6, 14, 20, 0.95);
+      padding: 14px 16px;
+      text-align: left;
+      cursor: pointer;
+      transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .upgrade-card:hover, .upgrade-card:active {
+      transform: translateY(-2px);
+      border-color: #39ff14;
+      box-shadow: 0 0 18px rgba(57, 255, 20, 0.5);
+    }
+    .upgrade-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: bold;
+      font-size: 15px;
+      color: #39ff14;
+    }
+    .upgrade-lv {
+      font-size: 12px;
+      color: #ffaa00;
+    }
+    .upgrade-desc {
+      font-size: 12px;
+      color: #b2ebf2;
+      line-height: 1.4;
+    }
+
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 14px;
+      margin: 8px 0;
+      color: #e0f7fa;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-wrapper">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- HUD -->
+    <div id="hud">
+      <div id="xp-bar-container">
+        <div id="xp-bar-fill"></div>
+      </div>
+      <div id="hud-top-row">
+        <div class="hud-lv" id="hud-lv">LV.1</div>
+        <div class="hud-timer" id="hud-timer">00:00 / 15:00</div>
+        <div class="hud-score" id="hud-score">SCORE: 0</div>
+      </div>
+      <div id="hud-sub-row">
+        <div id="magnet-status">ALL-MAGNET ON: 7s</div>
+        <div id="secret-status">OVERDRIVE UNLOCKED: PULSE POWER x2</div>
+      </div>
+    </div>
+
+    <!-- Top Right Utility Buttons -->
+    <div id="top-controls">
+      <button class="mini-btn" id="btn-sound">SFX: ON</button>
+      <button class="mini-btn" id="btn-restart">[R] RESTART</button>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="start-screen" class="overlay">
+      <div class="title-box">
+        <h1>VECTOR SURVIVOR</h1>
+        <div class="subtitle">// NEON WIREFRAME PROTOCOL //</div>
+        <div class="controls-info">
+          MOVE: [WASD] / [ARROW KEYS] / TOUCH & DRAG<br />
+          WEAPONS: AUTO-TARGET VISIBLE ENEMIES<br />
+          SURVIVE 15:00 & COLLECT VECTOR GEMS
+        </div>
+        <button class="action-btn" id="btn-start">INITIALIZE [ENTER]</button>
+      </div>
+    </div>
+
+    <!-- Level Up Screen -->
+    <div id="levelup-screen" class="overlay hidden">
+      <div class="title-box" style="border-color: #39ff14;">
+        <h1 style="font-size: 24px;" id="levelup-title">SYSTEM UPGRADE // LV.2</h1>
+        <div class="subtitle" style="margin-bottom: 8px;">SELECT MODULE [1 - 3] // SYSTEM PAUSED</div>
+        <div id="upgrade-list"></div>
+      </div>
+    </div>
+
+    <!-- Game Over / Clear Screen -->
+    <div id="gameover-screen" class="overlay hidden">
+      <div class="title-box" id="gameover-box">
+        <h1 id="gameover-title">SIGNAL LOST</h1>
+        <div class="subtitle" id="gameover-sub">// CORE INTEGRITY DEPLETED //</div>
+        <div style="margin: 18px 0; border-top: 1px solid #132a24; border-bottom: 1px solid #132a24; padding: 10px 0;">
+          <div class="stat-row"><span>SURVIVAL TIME</span><span id="final-time" style="color:#fff;">00:00</span></div>
+          <div class="stat-row"><span>FINAL LEVEL</span><span id="final-lv" style="color:#39ff14;">LV.1</span></div>
+          <div class="stat-row"><span>TOTAL SCORE</span><span id="final-score" style="color:#ffaa00;">0</span></div>
+        </div>
+        <button class="action-btn" id="btn-retry">REBOOT SYSTEM [R]</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // --- Canvas & Scaling Setup ---
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const RENDER_SCALE = 0.85;
+      let viewWidth = window.innerWidth;
+      let viewHeight = window.innerHeight;
+
+      function resizeCanvas() {
+        viewWidth = Math.max(320, window.innerWidth);
+        viewHeight = Math.max(320, window.innerHeight);
+        canvas.width = Math.floor(viewWidth * RENDER_SCALE);
+        canvas.height = Math.floor(viewHeight * RENDER_SCALE);
+      }
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // --- DOM Elements ---
+      const elXpFill = document.getElementById('xp-bar-fill');
+      const elLv = document.getElementById('hud-lv');
+      const elTimer = document.getElementById('hud-timer');
+      const elScore = document.getElementById('hud-score');
+      const elMagnet = document.getElementById('magnet-status');
+      const elSecret = document.getElementById('secret-status');
+
+      const screenStart = document.getElementById('start-screen');
+      const screenLevelUp = document.getElementById('levelup-screen');
+      const screenGameOver = document.getElementById('gameover-screen');
+      const elLevelUpTitle = document.getElementById('levelup-title');
+      const elUpgradeList = document.getElementById('upgrade-list');
+
+      const btnStart = document.getElementById('btn-start');
+      const btnRetry = document.getElementById('btn-retry');
+      const btnRestart = document.getElementById('btn-restart');
+      const btnSound = document.getElementById('btn-sound');
+
+      // --- iOS-Compatible Web Audio Synth ---
+      let audioCtx = null;
+      let soundEnabled = true;
+      let audioUnlocked = false;
+
+      // iOS Safari 17+ 向け: 消音スイッチを回避しやすくする
+      try {
+        if ('audioSession' in navigator) {
+          navigator.audioSession.type = 'playback';
+        }
+      } catch (e) {}
+
+      function unlockAudio() {
+        if (!soundEnabled) return;
+        try {
+          if (!audioCtx) {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (AudioContext) {
+              audioCtx = new AudioContext();
+            }
+          }
+          if (!audioCtx) return;
+
+          if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+            audioCtx.resume().catch(() => {});
+          }
+
+          // 無音バッファを1フレーム再生してiOSの音声ロックを確実に解除
+          if (!audioUnlocked) {
+            const buffer = audioCtx.createBuffer(1, 1, 22050);
+            const source = audioCtx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(audioCtx.destination);
+            if (source.start) {
+              source.start(0);
+            } else if (source.noteOn) {
+              source.noteOn(0);
+            }
+            if (audioCtx.state === 'running') {
+              audioUnlocked = true;
+            }
+          }
+        } catch (e) {}
+      }
+
+      // iOSの各種ユーザー操作イベントでアンロック
+      ['touchstart', 'touchend', 'pointerdown', 'mousedown', 'click', 'keydown'].forEach((evt) => {
+        window.addEventListener(evt, unlockAudio, { passive: true, capture: true });
+      });
+
+      // バックグラウンド復帰時に音声を再開
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && soundEnabled && audioCtx) {
+          if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+            audioCtx.resume().catch(() => {});
+          }
+        }
+      });
+
+      function initAudio() {
+        unlockAudio();
+      }
+
+      function playTone(freq, endFreq, duration, type = 'sawtooth', vol = 0.06) {
+        if (!soundEnabled || !audioCtx) return;
+        try {
+          if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+            audioCtx.resume().catch(() => {});
+          }
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+          gain.gain.setValueAtTime(vol, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        } catch (e) {}
+      }
+
+      btnSound.addEventListener('click', (e) => {
+        e.stopPropagation();
+        soundEnabled = !soundEnabled;
+        btnSound.textContent = soundEnabled ? 'SFX: ON' : 'SFX: OFF';
+        if (soundEnabled) {
+          unlockAudio();
+          playTone(660, 880, 0.08, 'sine', 0.05);
+        }
+      });
+
+      // --- Game State ---
+      const MAX_TIME = 15 * 60;
+      let gameState = 'START'; // 'START' | 'PLAYING' | 'LEVELUP' | 'GAMEOVER'
+      let isPaused = true;
+      let elapsedTime = 0;
+      let score = 0;
+      let magnetTimer = 0;
+      let secretNoticeTimer = 0;
+      let screenShake = 0;
+      let spawnTimer = 0;
+      let eliteSpawnTimer = 18;
+      let lastTime = performance.now();
+
+      // Player
+      const player = {
+        x: 0,
+        y: 0,
+        angle: -Math.PI / 2,
+        speed: 215,
+        hp: 100,
+        maxHp: 100,
+        radius: 14,
+        lv: 1,
+        xp: 0,
+        nextXp: 12,
+        pickupRange: 75,
+        invuln: 0,
+        cooldownMult: 1.0,
+        damageMult: 1.0,
+        repairCount: 0,
+        pulseDamageMult: 1.0,
+        weapons: {
+          pulse: { lv: 1, timer: 0, baseCd: 0.5, burstLeft: 0, burstTotal: 1, burstTimer: 0, burstInterval: 0.1, baseAngle: 0 },
+          lightning: { lv: 0, timer: 0.5, baseCd: 1.9 },
+          orbital: { lv: 0, angle: 0, baseCd: 0 },
+          nova: { lv: 0, timer: 1.2, baseCd: 3.2, burstLeft: 0, burstTimer: 0, burstInterval: 0.14 }
+        }
+      };
+
+      // Entities
+      let enemies = [];
+      let bullets = [];
+      let gems = [];
+      let lightnings = [];
+      let shockwaves = [];
+      let particles = [];
+      let floatingTexts = [];
+
+      // --- Visibility Check ---
+      function isPointOnScreen(x, y, margin = 0) {
+        const halfW = viewWidth * 0.5 + margin;
+        const halfH = viewHeight * 0.5 + margin;
+        return Math.abs(x - player.x) <= halfW && Math.abs(y - player.y) <= halfH;
+      }
+
+      function isEnemyOnScreen(enemy) {
+        return isPointOnScreen(enemy.x, enemy.y, enemy.size * 0.5);
+      }
+
+      // --- Input Handling ---
+      const keys = {};
+      window.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+
+        if (gameState === 'START' && (e.code === 'Enter' || e.code === 'Space')) {
+          e.preventDefault();
+          startGame();
+        } else if (gameState === 'LEVELUP') {
+          if (e.code === 'Digit1') selectUpgradeByIndex(0);
+          if (e.code === 'Digit2') selectUpgradeByIndex(1);
+          if (e.code === 'Digit3') selectUpgradeByIndex(2);
+        } else if (e.code === 'KeyR') {
+          startGame();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+      });
+
+      // Touch Joystick
+      const touchJoy = {
+        active: false,
+        id: null,
+        startX: 0,
+        startY: 0,
+        currX: 0,
+        currY: 0,
+        dx: 0,
+        dy: 0
+      };
+
+      canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        initAudio();
+        if (isPaused || gameState !== 'PLAYING') return;
+        if (!touchJoy.active && e.changedTouches.length > 0) {
+          const t = e.changedTouches[0];
+          touchJoy.active = true;
+          touchJoy.id = t.identifier;
+          touchJoy.startX = t.clientX;
+          touchJoy.startY = t.clientY;
+          touchJoy.currX = t.clientX;
+          touchJoy.currY = t.clientY;
+          touchJoy.dx = 0;
+          touchJoy.dy = 0;
+        }
+      }, { passive: false });
+
+      canvas.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        if (!touchJoy.active || isPaused || gameState !== 'PLAYING') return;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier === touchJoy.id) {
+            touchJoy.currX = t.clientX;
+            touchJoy.currY = t.clientY;
+            const vx = touchJoy.currX - touchJoy.startX;
+            const vy = touchJoy.currY - touchJoy.startY;
+            const dist = Math.hypot(vx, vy);
+            const maxR = 45;
+            if (dist > 4) {
+              const clamped = Math.min(dist, maxR) / maxR;
+              touchJoy.dx = (vx / dist) * clamped;
+              touchJoy.dy = (vy / dist) * clamped;
+            } else {
+              touchJoy.dx = 0;
+              touchJoy.dy = 0;
+            }
+            break;
+          }
+        }
+      }, { passive: false });
+
+      function endTouch(e) {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === touchJoy.id) {
+            touchJoy.active = false;
+            touchJoy.id = null;
+            touchJoy.dx = 0;
+            touchJoy.dy = 0;
+            break;
+          }
+        }
+      }
+      canvas.addEventListener('touchend', endTouch);
+      canvas.addEventListener('touchcancel', endTouch);
+
+      // --- Upgrades Definition ---
+      const UPGRADE_POOL = [
+        {
+          id: 'pulse',
+          name: 'PULSE SHOT',
+          maxLv: 10,
+          getLv: () => player.weapons.pulse.lv,
+          desc: (lv) => {
+            const nextLv = lv + 1;
+            const waitSec = Math.max(0.05, 0.5 - (nextLv - 1) * 0.05).toFixed(2);
+            const shots = nextLv <= 3 ? 1 : (nextLv - 2);
+            let bonus = '';
+            if (nextLv === 8) bonus = ' + 威力1.1倍';
+            else if (nextLv === 9) bonus = ' + 威力1.3倍';
+            else if (nextLv === 10) bonus = ' + 威力1.5倍';
+            if (nextLv <= 3) {
+              return `発射間隔が ${waitSec}秒 に短縮（1発）${bonus}`;
+            }
+            return `発射間隔 ${waitSec}秒・${shots}連射（0.1秒間隔・毎回最寄りの敵へ最大±5°拡散）${bonus}`;
+          },
+          apply: () => { player.weapons.pulse.lv++; }
+        },
+        {
+          id: 'lightning',
+          name: 'CHAIN LIGHTNING',
+          maxLv: 10,
+          getLv: () => player.weapons.lightning.lv,
+          desc: (lv) => {
+            const nextLv = lv + 1;
+            if (lv === 0) return '画面内の敵から敵へ連鎖する高圧電撃と衝撃波を放つ';
+            if (nextLv === 8) return '高圧電撃を同時に 2本 放ち、雷撃間隔を 10% 短縮 (LV.7 → LV.8)';
+            if (nextLv === 9) return '高圧電撃を同時に 3本 放ち、雷撃間隔を 15% 短縮 (LV.8 → LV.9)';
+            if (nextLv === 10) return '高圧電撃を同時に 5本 放ち、雷撃間隔を 20% 短縮 (LV.9 → LV.10)';
+            return `連鎖数と電撃ダメージが上昇 (LV.${lv} → LV.${nextLv})`;
+          },
+          apply: () => { player.weapons.lightning.lv++; }
+        },
+        {
+          id: 'orbital',
+          name: 'ORBITAL SHIELD',
+          maxLv: 10,
+          getLv: () => player.weapons.orbital.lv,
+          desc: (lv) => {
+            const nextLv = lv + 1;
+            if (lv === 0) return '自機の周囲を回転し接触した敵を粉砕するバリアを展開';
+            if (nextLv === 8) return 'バリアの回転スピードが 1.5倍 に高速化 (LV.7 → LV.8)';
+            if (nextLv === 9) return '回転バリアが 2重リング 展開に進化（2重目4個・威力50%） (LV.8 → LV.9)';
+            if (nextLv === 10) return '回転バリアが 3重リング 展開へ進化（2重目4個/50%・3重目3個/30%） (LV.9 → LV.10)';
+            return `回転バリアの数と回転速度が上昇 (LV.${lv} → LV.${nextLv})`;
+          },
+          apply: () => { player.weapons.orbital.lv++; }
+        },
+        {
+          id: 'nova',
+          name: 'OCTAGON NOVA',
+          maxLv: 10,
+          getLv: () => player.weapons.nova.lv,
+          desc: (lv) => {
+            const nextLv = lv + 1;
+            if (lv === 0) return '定期的に全方位へ八角形のベクトル衝撃波を放出';
+            if (nextLv === 8) return '衝撃波を 2連続（威力1.3倍）＆衝撃間隔を 10% 短縮 (LV.7 → LV.8)';
+            if (nextLv === 9) return '衝撃波を 3連続（威力1.5倍）＆衝撃間隔を 15% 短縮 (LV.8 → LV.9)';
+            if (nextLv === 10) return '輝きを増した 3連続（威力2.0倍）＆衝撃間隔を 20% 短縮 (LV.9 → LV.10)';
+            return `衝撃波の範囲と威力が拡大 (LV.${lv} → LV.${nextLv})`;
+          },
+          apply: () => { player.weapons.nova.lv++; }
+        },
+        {
+          id: 'repair',
+          name: 'HULL REGENERATION',
+          maxLv: 99,
+          getLv: () => player.repairCount,
+          desc: (lv) => `最大HP+20 & 機体装甲を50%修復 (LV.${lv} → LV.${lv + 1})`,
+          apply: () => {
+            player.repairCount++;
+            player.maxHp += 20;
+            player.hp = Math.min(player.maxHp, player.hp + Math.round(player.maxHp * 0.5));
+            if (player.repairCount >= 13 && player.pulseDamageMult < 2.0) {
+              player.pulseDamageMult = 2.0;
+              secretNoticeTimer = 5.0;
+              playTone(520, 1320, 0.35, 'triangle', 0.1);
+            }
+          }
+        }
+      ];
+
+      let currentChoices = [];
+
+      function clearKeys() {
+        for (const k in keys) {
+          keys[k] = false;
+        }
+      }
+
+      function openLevelUp() {
+        isPaused = true;
+        gameState = 'LEVELUP';
+        touchJoy.active = false;
+        touchJoy.dx = 0;
+        touchJoy.dy = 0;
+        clearKeys();
+
+        elLevelUpTitle.textContent = `SYSTEM UPGRADE // LV.${player.lv}`;
+
+        const available = UPGRADE_POOL.filter(u => u.getLv() < u.maxLv);
+        const shuffled = available.sort(() => Math.random() - 0.5);
+        currentChoices = shuffled.slice(0, 3);
+
+        elUpgradeList.innerHTML = '';
+        currentChoices.forEach((upg, idx) => {
+          const lv = upg.getLv();
+          const card = document.createElement('div');
+          card.className = 'upgrade-card';
+          card.innerHTML = `
+            <div class="upgrade-header">
+              <span>[${idx + 1}] ${upg.name}</span>
+              <span class="upgrade-lv">LV.${lv + 1}</span>
+            </div>
+            <div class="upgrade-desc">${upg.desc(lv)}</div>
+          `;
+          card.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectUpgradeByIndex(idx);
+          });
+          elUpgradeList.appendChild(card);
+        });
+
+        screenLevelUp.classList.remove('hidden');
+        playTone(440, 880, 0.25, 'triangle', 0.08);
+      }
+
+      function selectUpgradeByIndex(idx) {
+        if (gameState !== 'LEVELUP' || !currentChoices[idx]) return;
+        currentChoices[idx].apply();
+        screenLevelUp.classList.add('hidden');
+        lastTime = performance.now();
+        gameState = 'PLAYING';
+        isPaused = false;
+        playTone(660, 1100, 0.15, 'sine', 0.08);
+      }
+
+      // --- Game Initialization ---
+      function startGame() {
+        initAudio();
+        isPaused = true;
+        elapsedTime = 0;
+        score = 0;
+        magnetTimer = 0;
+        secretNoticeTimer = 0;
+        screenShake = 0;
+        spawnTimer = 0.4;
+        eliteSpawnTimer = 15;
+        clearKeys();
+
+        player.x = 0;
+        player.y = 0;
+        player.angle = -Math.PI / 2;
+        player.hp = 100;
+        player.maxHp = 100;
+        player.lv = 1;
+        player.xp = 0;
+        player.nextXp = 12;
+        player.pickupRange = 75;
+        player.invuln = 0;
+        player.cooldownMult = 1.0;
+        player.damageMult = 1.0;
+        player.repairCount = 0;
+        player.pulseDamageMult = 1.0;
+
+        player.weapons.pulse = { lv: 1, timer: 0, baseCd: 0.5, burstLeft: 0, burstTotal: 1, burstTimer: 0, burstInterval: 0.1, baseAngle: 0 };
+        player.weapons.lightning = { lv: 0, timer: 0.4, baseCd: 1.9 };
+        player.weapons.orbital = { lv: 0, angle: 0, baseCd: 0 };
+        player.weapons.nova = { lv: 0, timer: 1.2, baseCd: 3.2, burstLeft: 0, burstTimer: 0, burstInterval: 0.14 };
+
+        enemies = [];
+        bullets = [];
+        gems = [];
+        lightnings = [];
+        shockwaves = [];
+        particles = [];
+        floatingTexts = [];
+
+        screenStart.classList.add('hidden');
+        screenLevelUp.classList.add('hidden');
+        screenGameOver.classList.add('hidden');
+        elSecret.style.display = 'none';
+        lastTime = performance.now();
+        gameState = 'PLAYING';
+        isPaused = false;
+        updateHUD();
+        playTone(440, 880, 0.12, 'triangle', 0.05);
+      }
+
+      btnStart.addEventListener('click', startGame);
+      btnRetry.addEventListener('click', startGame);
+      btnRestart.addEventListener('click', startGame);
+
+      function triggerGameOver(isClear) {
+        isPaused = true;
+        gameState = 'GAMEOVER';
+        touchJoy.active = false;
+        const titleEl = document.getElementById('gameover-title');
+        const subEl = document.getElementById('gameover-sub');
+        const boxEl = document.getElementById('gameover-box');
+
+        if (isClear) {
+          titleEl.textContent = 'SECTOR CLEARED';
+          titleEl.style.color = '#39ff14';
+          subEl.textContent = '// 15:00 SURVIVAL PROTOCOL COMPLETE //';
+          boxEl.style.borderColor = '#39ff14';
+        } else {
+          titleEl.textContent = 'SIGNAL LOST';
+          titleEl.style.color = '#ff2a85';
+          subEl.textContent = '// CORE INTEGRITY DEPLETED //';
+          boxEl.style.borderColor = '#ff2a85';
+        }
+
+        document.getElementById('final-time').textContent = formatTime(elapsedTime);
+        document.getElementById('final-lv').textContent = `LV.${player.lv}`;
+        document.getElementById('final-score').textContent = score;
+        screenGameOver.classList.remove('hidden');
+        playTone(220, 55, 0.5, 'sawtooth', 0.1);
+      }
+
+      // --- Spawning ---
+      function spawnEnemy(forcedType = null) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = Math.max(viewWidth, viewHeight) * 0.62 + 40;
+        const x = player.x + Math.cos(angle) * dist;
+        const y = player.y + Math.sin(angle) * dist;
+        spawnEnemyAt(x, y, forcedType);
+      }
+
+      function spawnEnemyAt(x, y, forcedType = null) {
+        const minutes = elapsedTime / 60;
+        const hpScale = 1 + minutes * 0.42;
+        const speedScale = 1 + Math.min(0.55, minutes * 0.04);
+
+        let type = forcedType;
+        if (!type) {
+          const r = Math.random();
+          if (minutes > 1.0 && r < Math.min(0.45, 0.18 + minutes * 0.03)) {
+            type = 'magenta';
+          } else {
+            type = 'cyan';
+          }
+        }
+
+        if (type === 'cyan') {
+          enemies.push({
+            type: 'cyan',
+            x, y,
+            size: 11,
+            hp: Math.round(14 * hpScale),
+            maxHp: Math.round(14 * hpScale),
+            speed: (68 + Math.random() * 18) * speedScale,
+            rot: Math.random() * Math.PI,
+            rotSpeed: (Math.random() - 0.5) * 2.5,
+            xp: 3,
+            score: 10,
+            hitFlash: 0
+          });
+        } else if (type === 'magenta') {
+          enemies.push({
+            type: 'magenta',
+            x, y,
+            size: 13,
+            hp: Math.round(28 * hpScale),
+            maxHp: Math.round(28 * hpScale),
+            speed: (86 + Math.random() * 20) * speedScale,
+            rot: Math.PI / 4,
+            rotSpeed: (Math.random() - 0.5) * 3.2,
+            xp: 6,
+            score: 25,
+            hitFlash: 0
+          });
+        } else if (type === 'elite') {
+          enemies.push({
+            type: 'elite',
+            x, y,
+            size: 24,
+            hp: Math.round(180 * hpScale),
+            maxHp: Math.round(180 * hpScale),
+            speed: 58 * speedScale,
+            rot: 0,
+            rotSpeed: 1.5,
+            xp: 30,
+            score: 150,
+            hitFlash: 0,
+            dropMagnet: true
+          });
+        }
+      }
+
+      function addParticles(x, y, color, count = 6) {
+        if (particles.length > 180) return;
+        for (let i = 0; i < count; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const spd = 45 + Math.random() * 130;
+          particles.push({
+            x, y,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            life: 0.25 + Math.random() * 0.2,
+            maxLife: 0.45,
+            color
+          });
+        }
+      }
+
+      function addDamageText(x, y, val, color = '#ffffff') {
+        if (floatingTexts.length > 45) floatingTexts.shift();
+        floatingTexts.push({
+          x: x + (Math.random() - 0.5) * 12,
+          y: y - 8,
+          text: String(Math.round(val)),
+          color,
+          life: 0.45
+        });
+      }
+
+      function damageEnemy(enemy, dmg, hitColor = '#ffffff') {
+        if (isPaused || gameState !== 'PLAYING') return;
+        if (!isEnemyOnScreen(enemy)) return;
+
+        enemy.hp -= dmg;
+        enemy.hitFlash = 0.08;
+        addDamageText(enemy.x, enemy.y, dmg, hitColor);
+
+        if (enemy.hp <= 0 && !enemy.dead) {
+          enemy.dead = true;
+          score += enemy.score;
+          const color = enemy.type === 'magenta' ? '#ff2a85' : (enemy.type === 'elite' ? '#ffea00' : '#26e6ff');
+          addParticles(enemy.x, enemy.y, color, enemy.type === 'elite' ? 14 : 5);
+
+          gems.push({
+            x: enemy.x,
+            y: enemy.y,
+            xp: enemy.xp,
+            isMagnetItem: Boolean(enemy.dropMagnet),
+            rot: Math.random() * Math.PI
+          });
+        }
+      }
+
+      // --- Weapons Update ---
+      function updateWeapons(dt) {
+        if (isPaused || gameState !== 'PLAYING') return;
+        const cdMult = player.cooldownMult;
+        const dmgMult = player.damageMult;
+
+        // 画面内にいる生存敵リストを作成（近い順）
+        const visibleEnemies = [];
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          if (!e.dead && isEnemyOnScreen(e)) {
+            visibleEnemies.push({
+              enemy: e,
+              dist: Math.hypot(e.x - player.x, e.y - player.y)
+            });
+          }
+        }
+        visibleEnemies.sort((a, b) => a.dist - b.dist);
+
+        // 1. PULSE SHOT（LV.1=1発/0.50s, LV.2=1発/0.45s, LV.3=1発/0.40s, LV.4=2発/0.35s ... LV.10=8発/0.05s, 連射間隔0.1s、2発目以降も毎回一番近い敵を狙い最大±5°拡散）
+        const pulse = player.weapons.pulse;
+        if (pulse.lv > 0) {
+          const burstCount = pulse.lv <= 3 ? 1 : (pulse.lv - 2);
+          const waitTime = Math.max(0.05, 0.5 - (pulse.lv - 1) * 0.05);
+
+          if (pulse.burstLeft > 0) {
+            pulse.burstTimer -= dt;
+            if (pulse.burstTimer <= 0) {
+              const isFirstShot = (pulse.burstLeft === pulse.burstTotal);
+              let a = pulse.baseAngle;
+
+              if (visibleEnemies.length > 0) {
+                const target = visibleEnemies[0].enemy;
+                a = Math.atan2(target.y - player.y, target.x - player.x);
+                pulse.baseAngle = a;
+              }
+
+              if (!isFirstShot) {
+                const maxSpreadRad = (5 * Math.PI) / 180;
+                const randomOffset = (Math.random() * 2 - 1) * maxSpreadRad;
+                a += randomOffset;
+              }
+
+              let levelPowerMult = 1.0;
+              if (pulse.lv === 8) levelPowerMult = 1.1;
+              else if (pulse.lv === 9) levelPowerMult = 1.3;
+              else if (pulse.lv >= 10) levelPowerMult = 1.5;
+
+              const dmg = (16 + pulse.lv * 4) * levelPowerMult * dmgMult * player.pulseDamageMult;
+              const bulletSpeed = 560;
+
+              bullets.push({
+                x: player.x + Math.cos(a) * 16,
+                y: player.y + Math.sin(a) * 16,
+                vx: Math.cos(a) * bulletSpeed,
+                vy: Math.sin(a) * bulletSpeed,
+                angle: a,
+                dmg,
+                life: 1.2,
+                pierce: pulse.lv >= 5 ? 2 : 1
+              });
+              playTone(720, 260, 0.06, 'square', 0.025);
+
+              pulse.burstLeft--;
+              if (pulse.burstLeft > 0) {
+                pulse.burstTimer = pulse.burstInterval;
+              } else {
+                pulse.timer = Math.max(0.05, waitTime * cdMult);
+              }
+            }
+          } else {
+            pulse.timer -= dt;
+            if (pulse.timer <= 0 && visibleEnemies.length > 0) {
+              pulse.burstTotal = burstCount;
+              pulse.burstLeft = burstCount;
+              pulse.burstTimer = 0;
+            }
+          }
+        }
+
+        // 2. CHAIN LIGHTNING（LV.8=雷2つ・間隔-10%, LV.9=雷3つ・間隔-15%, LV.10=雷5つ・間隔-20%）
+        const light = player.weapons.lightning;
+        if (light.lv > 0) {
+          light.timer -= dt;
+          if (light.timer <= 0 && visibleEnemies.length > 0) {
+            let lightCdMult = 1.0;
+            if (light.lv === 8) lightCdMult = 0.90;
+            else if (light.lv === 9) lightCdMult = 0.85;
+            else if (light.lv >= 10) lightCdMult = 0.80;
+
+            light.timer = Math.max(0.55, light.baseCd * cdMult * lightCdMult);
+
+            let boltCount = 1;
+            if (light.lv === 8) boltCount = 2;
+            else if (light.lv === 9) boltCount = 3;
+            else if (light.lv >= 10) boltCount = 5;
+
+            const maxJumps = 2 + Math.min(7, light.lv);
+            const dmg = (24 + light.lv * 9) * dmgMult;
+            const range = 260 + light.lv * 18;
+            let anyFired = false;
+
+            for (let b = 0; b < boltCount; b++) {
+              let currX = player.x;
+              let currY = player.y;
+              const hitSet = new Set();
+              const points = [{ x: currX, y: currY }];
+
+              const initialTarget = visibleEnemies[b % visibleEnemies.length].enemy;
+              if (initialTarget && !initialTarget.dead) {
+                hitSet.add(initialTarget);
+                points.push({ x: initialTarget.x, y: initialTarget.y });
+                damageEnemy(initialTarget, dmg, '#7df9ff');
+
+                shockwaves.push({
+                  x: initialTarget.x,
+                  y: initialTarget.y,
+                  radius: 8,
+                  maxRadius: 34 + light.lv * 3,
+                  life: 0.28,
+                  maxLife: 0.28,
+                  color: '#ffffff',
+                  sides: 8
+                });
+
+                currX = initialTarget.x;
+                currY = initialTarget.y;
+              }
+
+              for (let j = 1; j < maxJumps; j++) {
+                let nearest = null;
+                let bestDist = range;
+                for (let i = 0; i < visibleEnemies.length; i++) {
+                  const e = visibleEnemies[i].enemy;
+                  if (e.dead || hitSet.has(e)) continue;
+                  const d = Math.hypot(e.x - currX, e.y - currY);
+                  if (d < bestDist) {
+                    bestDist = d;
+                    nearest = e;
+                  }
+                }
+                if (!nearest) break;
+                hitSet.add(nearest);
+                points.push({ x: nearest.x, y: nearest.y });
+                damageEnemy(nearest, dmg, '#7df9ff');
+
+                shockwaves.push({
+                  x: nearest.x,
+                  y: nearest.y,
+                  radius: 8,
+                  maxRadius: 34 + light.lv * 3,
+                  life: 0.28,
+                  maxLife: 0.28,
+                  color: '#ffffff',
+                  sides: 8
+                });
+
+                currX = nearest.x;
+                currY = nearest.y;
+              }
+
+              if (points.length > 1) {
+                lightnings.push({
+                  points,
+                  life: 0.24,
+                  maxLife: 0.24
+                });
+                anyFired = true;
+              }
+            }
+
+            if (anyFired) {
+              playTone(1100, 180, 0.14, 'sawtooth', 0.05);
+            }
+          }
+        }
+
+        // 3. ORBITAL SHIELD（LV.8=回転1.5倍, LV.9=2重(4個・50%), LV.10=3重(4個/50%・3個/30%)）
+        const orb = player.weapons.orbital;
+        if (orb.lv > 0) {
+          const speedMult = orb.lv >= 8 ? 1.5 : 1.0;
+          const rotSpeed = (2.6 + Math.min(7, orb.lv) * 0.35) * speedMult;
+          orb.angle += rotSpeed * dt;
+
+          const rings = orb.lv >= 10 ? 3 : (orb.lv >= 9 ? 2 : 1);
+          const baseCount = Math.min(6, 1 + Math.min(5, orb.lv));
+          const baseOrbitR = 62 + Math.min(7, orb.lv) * 4;
+          const baseDmg = (18 + orb.lv * 6) * dmgMult;
+          const ringDmgMults = [1.0, 0.5, 0.3];
+          const ringCountReduction = [0, 2, 3];
+
+          for (let r = 0; r < rings; r++) {
+            const count = Math.max(1, baseCount - ringCountReduction[r]);
+            const orbitR = baseOrbitR + r * 32;
+            const ringDir = r % 2 === 0 ? 1 : -1;
+            const ringAngle = orb.angle * ringDir + (r * Math.PI) / count;
+            const ringDmg = baseDmg * ringDmgMults[r];
+
+            for (let i = 0; i < count; i++) {
+              const a = ringAngle + (Math.PI * 2 * i) / count;
+              const ox = player.x + Math.cos(a) * orbitR;
+              const oy = player.y + Math.sin(a) * orbitR;
+
+              for (let j = 0; j < visibleEnemies.length; j++) {
+                const e = visibleEnemies[j].enemy;
+                if (e.dead) continue;
+                if (!e.orbHitTimer || e.orbHitTimer <= 0) {
+                  const d = Math.hypot(e.x - ox, e.y - oy);
+                  if (d < e.size + 12) {
+                    damageEnemy(e, ringDmg, '#39ff14');
+                    e.orbHitTimer = 0.25;
+                    const ka = Math.atan2(e.y - player.y, e.x - player.x);
+                    e.x += Math.cos(ka) * 14;
+                    e.y += Math.sin(ka) * 14;
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // 4. OCTAGON NOVA（LV.8=波2つ・計1.3倍・間隔-10%, LV.9=波3つ・計1.5倍・間隔-15%, LV.10=波3つ・輝き強化・計2.0倍・間隔-20%）
+        const nova = player.weapons.nova;
+        if (nova.lv > 0) {
+          let novaCdMult = 1.0;
+          if (nova.lv === 8) novaCdMult = 0.90;
+          else if (nova.lv === 9) novaCdMult = 0.85;
+          else if (nova.lv >= 10) novaCdMult = 0.80;
+
+          const emitNovaWave = (isRadiant) => {
+            let waveCount = 1;
+            let totalPowerMult = 1.0;
+            if (nova.lv === 8) {
+              waveCount = 2;
+              totalPowerMult = 1.3;
+            } else if (nova.lv === 9) {
+              waveCount = 3;
+              totalPowerMult = 1.5;
+            } else if (nova.lv >= 10) {
+              waveCount = 3;
+              totalPowerMult = 2.0;
+            }
+
+            const maxR = 140 + nova.lv * 26;
+            const baseTotalDmg = (28 + nova.lv * 11) * dmgMult;
+            const dmgPerWave = (baseTotalDmg * totalPowerMult) / waveCount;
+
+            shockwaves.push({
+              x: player.x,
+              y: player.y,
+              radius: 16,
+              maxRadius: maxR,
+              life: isRadiant ? 0.45 : 0.35,
+              maxLife: isRadiant ? 0.45 : 0.35,
+              color: '#39ff14',
+              radiant: isRadiant,
+              sides: 8
+            });
+
+            for (let i = 0; i < visibleEnemies.length; i++) {
+              const e = visibleEnemies[i].enemy;
+              if (e.dead) continue;
+              const d = Math.hypot(e.x - player.x, e.y - player.y);
+              if (d <= maxR + e.size) {
+                damageEnemy(e, dmgPerWave, isRadiant ? '#ffffff' : '#39ff14');
+                const ka = Math.atan2(e.y - player.y, e.x - player.x);
+                e.x += Math.cos(ka) * 20;
+                e.y += Math.sin(ka) * 20;
+              }
+            }
+            playTone(isRadiant ? 420 : 320, 90, 0.2, 'triangle', 0.06);
+          };
+
+          if (nova.burstLeft > 0) {
+            nova.burstTimer -= dt;
+            if (nova.burstTimer <= 0) {
+              emitNovaWave(nova.lv >= 10);
+              nova.burstLeft--;
+              if (nova.burstLeft > 0) {
+                nova.burstTimer = nova.burstInterval;
+              } else {
+                nova.timer = Math.max(1.1, nova.baseCd * cdMult * novaCdMult);
+              }
+            }
+          } else {
+            nova.timer -= dt;
+            if (nova.timer <= 0) {
+              let waveCount = 1;
+              if (nova.lv === 8) waveCount = 2;
+              else if (nova.lv >= 9) waveCount = 3;
+
+              emitNovaWave(nova.lv >= 10);
+              if (waveCount > 1) {
+                nova.burstLeft = waveCount - 1;
+                nova.burstTimer = nova.burstInterval;
+              } else {
+                nova.timer = Math.max(1.1, nova.baseCd * cdMult * novaCdMult);
+              }
+            }
+          }
+        }
+      }
+
+      // --- Main Update Loop ---
+      function update(dt) {
+        if (isPaused || gameState !== 'PLAYING') return;
+
+        elapsedTime += dt;
+        if (elapsedTime >= MAX_TIME) {
+          elapsedTime = MAX_TIME;
+          triggerGameOver(true);
+          return;
+        }
+
+        if (screenShake > 0) screenShake = Math.max(0, screenShake - dt * 25);
+        if (player.invuln > 0) player.invuln = Math.max(0, player.invuln - dt);
+
+        if (magnetTimer > 0) {
+          magnetTimer = Math.max(0, magnetTimer - dt);
+          elMagnet.style.display = 'block';
+          elMagnet.textContent = `ALL-MAGNET ON: ${Math.ceil(magnetTimer)}s`;
+        } else {
+          elMagnet.style.display = 'none';
+        }
+
+        if (secretNoticeTimer > 0) {
+          secretNoticeTimer = Math.max(0, secretNoticeTimer - dt);
+          elSecret.style.display = 'block';
+        } else {
+          elSecret.style.display = 'none';
+        }
+
+        // Player Movement
+        let mx = 0;
+        let my = 0;
+        if (keys['KeyW'] || keys['ArrowUp']) my -= 1;
+        if (keys['KeyS'] || keys['ArrowDown']) my += 1;
+        if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+        if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+
+        if (touchJoy.active) {
+          mx += touchJoy.dx;
+          my += touchJoy.dy;
+        }
+
+        const mag = Math.hypot(mx, my);
+        if (mag > 0.01) {
+          const norm = mag > 1 ? 1 / mag : 1;
+          const vx = mx * norm * player.speed;
+          const vy = my * norm * player.speed;
+          player.x += vx * dt;
+          player.y += vy * dt;
+          player.angle = Math.atan2(vy, vx);
+        }
+
+        // Enemy Spawning
+        const minutes = elapsedTime / 60;
+        const spawnInterval = Math.max(0.14, 0.72 - minutes * 0.055);
+        spawnTimer -= dt;
+        if (spawnTimer <= 0 && enemies.length < 240) {
+          spawnTimer = spawnInterval;
+          const batch = 1 + Math.floor(minutes * 0.45);
+          for (let i = 0; i < batch; i++) {
+            spawnEnemy();
+          }
+        }
+
+        // 黄色いボス（elite）出現: 5分からほぼ2機同時、10分からほぼ3機同時
+        eliteSpawnTimer -= dt;
+        if (eliteSpawnTimer <= 0) {
+          eliteSpawnTimer = Math.max(16, 26 - minutes * 0.6);
+          const eliteCount = minutes >= 10 ? 3 : (minutes >= 5 ? 2 : 1);
+          for (let i = 0; i < eliteCount; i++) {
+            spawnEnemy('elite');
+          }
+        }
+
+        // Weapons
+        updateWeapons(dt);
+
+        // Bullets
+        for (let i = bullets.length - 1; i >= 0; i--) {
+          const b = bullets[i];
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          b.life -= dt;
+
+          if (b.life <= 0 || !isPointOnScreen(b.x, b.y, 10)) {
+            bullets.splice(i, 1);
+            continue;
+          }
+
+          for (let j = 0; j < enemies.length; j++) {
+            const e = enemies[j];
+            if (e.dead || !isEnemyOnScreen(e)) continue;
+            if (Math.hypot(e.x - b.x, e.y - b.y) < e.size + 8) {
+              const hitColor = player.pulseDamageMult > 1.0 ? '#ffea00' : '#26e6ff';
+              damageEnemy(e, b.dmg, hitColor);
+              b.pierce--;
+              if (b.pierce <= 0) {
+                bullets.splice(i, 1);
+                break;
+              }
+            }
+          }
+        }
+
+        // Enemies Update & Player Collision
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          const e = enemies[i];
+          if (e.dead) {
+            enemies.splice(i, 1);
+            continue;
+          }
+          if (e.hitFlash > 0) e.hitFlash -= dt;
+          if (e.orbHitTimer > 0) e.orbHitTimer -= dt;
+
+          const dx = player.x - e.x;
+          const dy = player.y - e.y;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist > 1300) {
+            const a = Math.random() * Math.PI * 2;
+            const r = Math.max(viewWidth, viewHeight) * 0.65;
+            e.x = player.x + Math.cos(a) * r;
+            e.y = player.y + Math.sin(a) * r;
+            continue;
+          }
+
+          if (dist > 1) {
+            e.x += (dx / dist) * e.speed * dt;
+            e.y += (dy / dist) * e.speed * dt;
+          }
+          e.rot += e.rotSpeed * dt;
+
+          if (dist < player.radius + e.size * 0.8) {
+            if (player.invuln <= 0) {
+              const dmg = e.type === 'elite' ? 22 : (e.type === 'magenta' ? 14 : 10);
+              player.hp -= dmg;
+              player.invuln = 0.45;
+              screenShake = 8;
+              playTone(140, 60, 0.16, 'sawtooth', 0.08);
+              if (player.hp <= 0) {
+                player.hp = 0;
+                triggerGameOver(false);
+                return;
+              }
+            }
+          }
+        }
+
+        // Gems & Pickup
+        for (let i = gems.length - 1; i >= 0; i--) {
+          const g = gems[i];
+          g.rot += 2.2 * dt;
+          const dx = player.x - g.x;
+          const dy = player.y - g.y;
+          const dist = Math.hypot(dx, dy);
+
+          const effectiveRange = magnetTimer > 0 ? 2000 : player.pickupRange;
+          if (dist < effectiveRange) {
+            const pullSpeed = magnetTimer > 0 ? 540 : 340;
+            if (dist > 1) {
+              g.x += (dx / dist) * pullSpeed * dt;
+              g.y += (dy / dist) * pullSpeed * dt;
+            }
+          }
+
+          if (dist < player.radius + 12) {
+            if (g.isMagnetItem) {
+              magnetTimer = 7.0;
+              score += 100;
+              playTone(520, 1040, 0.25, 'sine', 0.08);
+            } else {
+              player.xp += g.xp;
+              score += g.xp * 2;
+              playTone(880, 1200, 0.04, 'sine', 0.025);
+            }
+            gems.splice(i, 1);
+
+            if (player.xp >= player.nextXp) {
+              player.xp -= player.nextXp;
+              player.lv++;
+              player.nextXp = Math.round(player.nextXp * 1.20 + 6);
+              updateHUD();
+              openLevelUp();
+              return;
+            }
+          }
+        }
+
+        // Effects Update
+        for (let i = lightnings.length - 1; i >= 0; i--) {
+          lightnings[i].life -= dt;
+          if (lightnings[i].life <= 0) lightnings.splice(i, 1);
+        }
+        for (let i = shockwaves.length - 1; i >= 0; i--) {
+          const s = shockwaves[i];
+          s.life -= dt;
+          const progress = 1 - Math.max(0, s.life / s.maxLife);
+          s.radius = 8 + (s.maxRadius - 8) * progress;
+          if (s.life <= 0) shockwaves.splice(i, 1);
+        }
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.life -= dt;
+          if (p.life <= 0) particles.splice(i, 1);
+        }
+        for (let i = floatingTexts.length - 1; i >= 0; i--) {
+          const ft = floatingTexts[i];
+          ft.y -= 28 * dt;
+          ft.life -= dt;
+          if (ft.life <= 0) floatingTexts.splice(i, 1);
+        }
+
+        updateHUD();
+      }
+
+      // --- HUD Update ---
+      function formatTime(sec) {
+        const total = Math.max(0, Math.floor(sec));
+        const m = String(Math.floor(total / 60)).padStart(2, '0');
+        const s = String(total % 60).padStart(2, '0');
+        return `${m}:${s}`;
+      }
+
+      function updateHUD() {
+        const pct = Math.min(100, Math.max(0, (player.xp / player.nextXp) * 100));
+        elXpFill.style.width = `${pct}%`;
+        elLv.textContent = `LV.${player.lv}`;
+        elTimer.textContent = `${formatTime(elapsedTime)} / 15:00`;
+        elScore.textContent = `SCORE: ${score}`;
+      }
+
+      // --- Optimized Batch Rendering ---
+      function drawPolygon(ctx, x, y, radius, sides, rot) {
+        const r = Math.max(1, radius);
+        for (let i = 0; i < sides; i++) {
+          const a = rot + (Math.PI * 2 * i) / sides;
+          const px = x + Math.cos(a) * r;
+          const py = y + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      }
+
+      function render() {
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = '#030508';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.save();
+        const shakeX = (!isPaused && gameState === 'PLAYING' && screenShake > 0) ? (Math.random() - 0.5) * screenShake : 0;
+        const shakeY = (!isPaused && gameState === 'PLAYING' && screenShake > 0) ? (Math.random() - 0.5) * screenShake : 0;
+        const camX = w / 2 - player.x + shakeX;
+        const camY = h / 2 - player.y + shakeY;
+        ctx.translate(camX, camY);
+
+        // Background Grid
+        const gridSize = 72;
+        const startX = Math.floor((player.x - w / 2) / gridSize) * gridSize;
+        const endX = player.x + w / 2 + gridSize;
+        const startY = Math.floor((player.y - h / 2) / gridSize) * gridSize;
+        const endY = player.y + h / 2 + gridSize;
+
+        ctx.strokeStyle = '#0d1a14';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let gx = startX; gx <= endX; gx += gridSize) {
+          ctx.moveTo(gx, startY);
+          ctx.lineTo(gx, endY);
+        }
+        for (let gy = startY; gy <= endY; gy += gridSize) {
+          ctx.moveTo(startX, gy);
+          ctx.lineTo(endX, gy);
+        }
+        ctx.stroke();
+
+        // Pickup Ring
+        ctx.strokeStyle = 'rgba(13, 38, 28, 0.55)';
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, Math.max(10, player.pickupRange), 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalCompositeOperation = 'lighter';
+
+        // 1. Gems
+        ctx.strokeStyle = '#26e6ff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = 0; i < gems.length; i++) {
+          const g = gems[i];
+          if (!g.isMagnetItem) {
+            drawPolygon(ctx, g.x, g.y, 5.5, 4, g.rot);
+          }
+        }
+        ctx.stroke();
+
+        for (let i = 0; i < gems.length; i++) {
+          const g = gems[i];
+          if (g.isMagnetItem) {
+            ctx.strokeStyle = '#ffea00';
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            drawPolygon(ctx, g.x, g.y, 11, 6, g.rot);
+            ctx.stroke();
+          }
+        }
+
+        // 2. Enemies
+        ctx.strokeStyle = '#26e6ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          if (e.type === 'cyan' && e.hitFlash <= 0) {
+            drawPolygon(ctx, e.x, e.y, e.size, 4, e.rot);
+          }
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ff2a85';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          if (e.type === 'magenta' && e.hitFlash <= 0) {
+            drawPolygon(ctx, e.x, e.y, e.size, 4, e.rot);
+          }
+        }
+        ctx.stroke();
+
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          if (e.hitFlash > 0) {
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            drawPolygon(ctx, e.x, e.y, e.size, e.type === 'elite' ? 6 : 4, e.rot);
+            ctx.stroke();
+          } else if (e.type === 'elite') {
+            ctx.strokeStyle = '#ffea00';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            drawPolygon(ctx, e.x, e.y, e.size, 6, e.rot);
+            drawPolygon(ctx, e.x, e.y, e.size * 0.55, 6, -e.rot);
+            ctx.stroke();
+          }
+        }
+
+        // 3. Bullets (HULL REGENERATION LV.13達成時は黄色 #ffea00)
+        if (bullets.length > 0) {
+          ctx.strokeStyle = player.pulseDamageMult > 1.0 ? '#ffea00' : '#7df9ff';
+          ctx.lineWidth = player.pulseDamageMult > 1.0 ? 3.2 : 2.6;
+          ctx.beginPath();
+          for (let i = 0; i < bullets.length; i++) {
+            const b = bullets[i];
+            const tailLen = player.pulseDamageMult > 1.0 ? 24 : 18;
+            const tx = b.x - Math.cos(b.angle) * tailLen;
+            const ty = b.y - Math.sin(b.angle) * tailLen;
+            ctx.moveTo(b.x, b.y);
+            ctx.lineTo(tx, ty);
+          }
+          ctx.stroke();
+        }
+
+        // 4. Chain Lightning
+        for (let i = 0; i < lightnings.length; i++) {
+          const l = lightnings[i];
+          const alpha = Math.max(0, l.life / l.maxLife);
+          if (l.points.length < 2) continue;
+
+          ctx.strokeStyle = `rgba(38, 230, 255, ${alpha * 0.65})`;
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(l.points[0].x, l.points[0].y);
+          for (let p = 1; p < l.points.length; p++) {
+            const prev = l.points[p - 1];
+            const curr = l.points[p];
+            const jitterX = (!isPaused && gameState === 'PLAYING') ? (Math.random() - 0.5) * 26 : 0;
+            const jitterY = (!isPaused && gameState === 'PLAYING') ? (Math.random() - 0.5) * 26 : 0;
+            const midX = (prev.x + curr.x) / 2 + jitterX;
+            const midY = (prev.y + curr.y) / 2 + jitterY;
+            ctx.lineTo(midX, midY);
+            ctx.lineTo(curr.x, curr.y);
+          }
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // 5. Shockwaves (LV.10 Radiant Glow 対応)
+        for (let i = 0; i < shockwaves.length; i++) {
+          const s = shockwaves[i];
+          const alpha = Math.max(0, s.life / s.maxLife);
+          const r = Math.max(2, s.radius);
+
+          if (s.radiant) {
+            ctx.strokeStyle = `rgba(57, 255, 20, ${alpha * 0.65})`;
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            drawPolygon(ctx, s.x, s.y, r, s.sides || 8, Math.PI / 8);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(235, 255, 235, ${alpha})`;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            drawPolygon(ctx, s.x, s.y, r, s.sides || 8, Math.PI / 8);
+            drawPolygon(ctx, s.x, s.y, Math.max(2, r * 0.92), s.sides || 8, Math.PI / 8);
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = s.color === '#ffffff'
+              ? `rgba(255, 255, 255, ${alpha})`
+              : `rgba(57, 255, 20, ${alpha})`;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            drawPolygon(ctx, s.x, s.y, r, s.sides || 8, Math.PI / 8);
+            ctx.stroke();
+          }
+        }
+
+        // 6. Orbital Shields (LV.9=2重:4個, LV.10=3重:3個)
+        const orb = player.weapons.orbital;
+        if (orb.lv > 0) {
+          const rings = orb.lv >= 10 ? 3 : (orb.lv >= 9 ? 2 : 1);
+          const baseCount = Math.min(6, 1 + Math.min(5, orb.lv));
+          const baseOrbitR = 62 + Math.min(7, orb.lv) * 4;
+          const ringCountReduction = [0, 2, 3];
+
+          ctx.strokeStyle = '#39ff14';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          for (let r = 0; r < rings; r++) {
+            const count = Math.max(1, baseCount - ringCountReduction[r]);
+            const orbitR = baseOrbitR + r * 32;
+            const ringDir = r % 2 === 0 ? 1 : -1;
+            const ringAngle = orb.angle * ringDir + (r * Math.PI) / count;
+            for (let i = 0; i < count; i++) {
+              const a = ringAngle + (Math.PI * 2 * i) / count;
+              const ox = player.x + Math.cos(a) * orbitR;
+              const oy = player.y + Math.sin(a) * orbitR;
+              drawPolygon(ctx, ox, oy, 10, 4, a);
+            }
+          }
+          ctx.stroke();
+        }
+
+        // 7. Particles
+        if (particles.length > 0) {
+          ctx.lineWidth = 1.6;
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            ctx.strokeStyle = p.color;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x - p.vx * 0.04, p.y - p.vy * 0.04);
+            ctx.stroke();
+          }
+        }
+
+        // 8. Player Ship
+        const blink = !isPaused && gameState === 'PLAYING' && player.invuln > 0 && Math.floor(player.invuln * 20) % 2 === 0;
+        if (!blink) {
+          ctx.save();
+          ctx.translate(player.x, player.y);
+          ctx.rotate(player.angle);
+
+          ctx.strokeStyle = 'rgba(57, 255, 20, 0.45)';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(16, 0);
+          ctx.lineTo(-12, -11);
+          ctx.lineTo(-7, 0);
+          ctx.lineTo(-12, 11);
+          ctx.closePath();
+          ctx.stroke();
+
+          ctx.strokeStyle = '#39ff14';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Player HP Bar
+        const hpRatio = Math.max(0, Math.min(1, player.hp / player.maxHp));
+        const barW = 34;
+        const barH = 4;
+        const bx = player.x - barW / 2;
+        const by = player.y + 22;
+
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = '#0a1f12';
+        ctx.fillRect(bx, by, barW, barH);
+        ctx.fillStyle = hpRatio > 0.35 ? '#39ff14' : '#ff2a85';
+        ctx.fillRect(bx, by, barW * hpRatio, barH);
+
+        // 9. Floating Damage Numbers
+        ctx.font = 'bold 11px Courier New';
+        ctx.textAlign = 'center';
+        for (let i = 0; i < floatingTexts.length; i++) {
+          const ft = floatingTexts[i];
+          ctx.fillStyle = ft.color;
+          ctx.fillText(ft.text, ft.x, ft.y);
+        }
+
+        ctx.restore();
+
+        // Touch Virtual Joystick Overlay
+        if (!isPaused && touchJoy.active && gameState === 'PLAYING') {
+          const sx = touchJoy.startX * RENDER_SCALE;
+          const sy = touchJoy.startY * RENDER_SCALE;
+          const cx = touchJoy.currX * RENDER_SCALE;
+          const cy = touchJoy.currY * RENDER_SCALE;
+
+          ctx.strokeStyle = 'rgba(38, 230, 255, 0.35)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 38, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(57, 255, 20, 0.7)';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // --- Main Animation Frame Loop ---
+      function gameLoop(now) {
+        if (!isPaused && gameState === 'PLAYING') {
+          const rawDt = (now - lastTime) / 1000;
+          lastTime = now;
+          const dt = Math.min(0.05, Math.max(0, rawDt));
+          update(dt);
+        } else {
+          lastTime = now;
+        }
+
+        render();
+        requestAnimationFrame(gameLoop);
+      }
+
+      requestAnimationFrame(gameLoop);
+    })();
+  </script>
+</body>
+</html>
