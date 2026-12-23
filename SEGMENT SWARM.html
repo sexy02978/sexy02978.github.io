@@ -178,8 +178,10 @@
         } catch (e) {}
     }
 
-    // --- 電子ブザー音（Web Audio API） ---
+    // --- 電子ブザー音（Web Audio API / iOS対応強化版） ---
     let audioCtx = null;
+    let audioUnlocked = false;
+
     function initAudio() {
         try {
             if (!audioCtx) {
@@ -188,8 +190,20 @@
                     audioCtx = new AudioContextClass();
                 }
             }
-            if (audioCtx && audioCtx.state === 'suspended') {
+            if (!audioCtx) return;
+
+            if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
                 audioCtx.resume();
+            }
+
+            // iOS Safari用：初回タップ時に極小の無音バッファを再生してオーディオを確実にアンロック
+            if (!audioUnlocked) {
+                const buffer = audioCtx.createBuffer(1, 1, 22050);
+                const source = audioCtx.createBufferSource();
+                source.buffer = buffer;
+                source.connect(audioCtx.destination);
+                source.start(0);
+                audioUnlocked = true;
             }
         } catch (e) {}
     }
@@ -197,6 +211,9 @@
     function playTone(freq, duration, type = 'square', vol = 0.08, delay = 0) {
         if (!audioCtx) return;
         try {
+            if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+                audioCtx.resume();
+            }
             const start = audioCtx.currentTime + delay;
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
@@ -803,13 +820,17 @@
         let lastTrigger = 0;
         const trigger = (e) => {
             if (e) e.preventDefault();
+            initAudio();
             const now = Date.now();
             if (now - lastTrigger < 60) return;
             lastTrigger = now;
             el.classList.add('pressed');
             action();
         };
-        const release = () => el.classList.remove('pressed');
+        const release = () => {
+            el.classList.remove('pressed');
+            initAudio();
+        };
 
         el.addEventListener('pointerdown', trigger);
         el.addEventListener('touchstart', trigger, { passive: false });
@@ -820,6 +841,7 @@
         el.addEventListener('pointercancel', release);
         el.addEventListener('touchend', release);
         el.addEventListener('mouseup', release);
+        el.addEventListener('click', initAudio);
     }
 
     bindButton(btnAim, handleAim);
@@ -827,16 +849,17 @@
 
     const screenStart = (e) => {
         if (e) e.preventDefault();
+        initAudio();
         if (state === 'TITLE') {
-            initAudio();
             startNewGame();
         } else if (state === 'GAMEOVER' && Date.now() - gameOverTime > 700) {
-            initAudio();
             startNewGame();
         }
     };
     canvas.addEventListener('pointerdown', screenStart);
     canvas.addEventListener('touchstart', screenStart, { passive: false });
+    canvas.addEventListener('touchend', initAudio);
+    canvas.addEventListener('click', initAudio);
 
     window.addEventListener('keydown', (e) => {
         if (e.repeat) return;
