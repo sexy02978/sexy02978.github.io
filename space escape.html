@@ -16,6 +16,7 @@
             display: flex; flex-direction: column; align-items: center; justify-content: center; 
             background: rgba(0, 0, 10, 0.82); z-index: 10000; cursor: pointer;
             text-align: center; padding: 20px; box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
         }
         h1 { color: #fff; font-size: 2.4rem; text-shadow: 0 0 15px #ff0, 0 0 30px #ff0; margin: 0; pointer-events: none; letter-spacing: 2px; }
         #res { margin: 18px 0 8px; color: #ffee00; font-weight: bold; font-size: 1.5rem; pointer-events: none; }
@@ -71,13 +72,56 @@
         let gameOverTimestamp = 0;
         let shakeTime = 0;
         
-        let audioCtx = null, bgmTimer = null, noteIdx = 0;
+        let audioCtx = null, audioUnlocked = false, bgmTimer = null, noteIdx = 0;
         const melody = [196, 220, 233, 261, 293, 311, 349, 392];
 
+        // --- iOS Safari徹底対応オーディオ初期化 ---
         function initAudio() {
-            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            if (audioCtx.state === 'suspended') audioCtx.resume();
+            try {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContextClass) return;
+
+                if (!audioCtx) {
+                    audioCtx = new AudioContextClass();
+                }
+
+                if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+                    audioCtx.resume().catch(() => {});
+                }
+
+                if (!audioUnlocked && audioCtx) {
+                    // 1. 極短の無音バッファを再生
+                    const buffer = audioCtx.createBuffer(1, 1, 22050);
+                    const source = audioCtx.createBufferSource();
+                    source.buffer = buffer;
+                    source.connect(audioCtx.destination);
+                    if (source.start) source.start(0);
+
+                    // 2. 極小音量のオシレーターを一瞬鳴らしてハードウェア出力をアクティブ化
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    gain.gain.value = 0.0001;
+                    osc.connect(gain);
+                    gain.connect(audioCtx.destination);
+                    osc.start(0);
+                    osc.stop(audioCtx.currentTime + 0.01);
+
+                    audioUnlocked = true;
+                }
+            } catch (e) {}
         }
+
+        function unlockOnFirstGesture() {
+            initAudio();
+            if (audioCtx && audioCtx.state === 'running') {
+                document.removeEventListener('touchstart', unlockOnFirstGesture, true);
+                document.removeEventListener('touchend', unlockOnFirstGesture, true);
+                document.removeEventListener('click', unlockOnFirstGesture, true);
+            }
+        }
+        document.addEventListener('touchstart', unlockOnFirstGesture, { capture: true, passive: true });
+        document.addEventListener('touchend', unlockOnFirstGesture, { capture: true, passive: true });
+        document.addEventListener('click', unlockOnFirstGesture, { capture: true, passive: true });
 
         const SPEED = { Y: 5.2, R: 6.8, B: 10.0, repel: 45 };
 
@@ -129,8 +173,10 @@
             spawn();
         }
 
+        ui.addEventListener('touchstart', () => { initAudio(); }, { passive: true });
         ui.addEventListener('pointerdown', (e) => {
-            e.preventDefault();
+            if (e.cancelable) e.preventDefault();
+            initAudio();
             if (!isStarted) {
                 ignition();
             } else if (isGameOver && Date.now() - gameOverTimestamp > 800) {
@@ -140,37 +186,45 @@
 
         function tick() {
             if (!isStarted || isGameOver) return;
-            const now = audioCtx.currentTime;
-            const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
-            osc.type = 'square'; osc.frequency.setValueAtTime(noteIdx % 4 === 0 ? 98 : 49, now);
-            gain.gain.setValueAtTime(0.04, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-            osc.connect(gain); gain.connect(audioCtx.destination);
-            osc.start(now); osc.stop(now + 0.1);
-            if (noteIdx % 8 === 0) {
-                const melOsc = audioCtx.createOscillator(), melGain = audioCtx.createGain();
-                melOsc.type = 'sawtooth'; melOsc.frequency.setValueAtTime(melody[Math.floor(Math.random() * melody.length)], now);
-                melGain.gain.setValueAtTime(0.02, now); melGain.gain.linearRampToValueAtTime(0, now + 0.2);
-                melOsc.connect(melGain); melGain.connect(audioCtx.destination);
-                melOsc.start(now); melOsc.stop(now + 0.2);
-            }
+            try {
+                if (audioCtx && audioCtx.state === 'running') {
+                    const now = audioCtx.currentTime;
+                    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+                    osc.type = 'square'; osc.frequency.setValueAtTime(noteIdx % 4 === 0 ? 98 : 49, now);
+                    gain.gain.setValueAtTime(0.04, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+                    osc.connect(gain); gain.connect(audioCtx.destination);
+                    osc.start(now); osc.stop(now + 0.1);
+                    if (noteIdx % 8 === 0) {
+                        const melOsc = audioCtx.createOscillator(), melGain = audioCtx.createGain();
+                        melOsc.type = 'sawtooth'; melOsc.frequency.setValueAtTime(melody[Math.floor(Math.random() * melody.length)], now);
+                        melGain.gain.setValueAtTime(0.02, now); melGain.gain.linearRampToValueAtTime(0, now + 0.2);
+                        melOsc.connect(melGain); melGain.connect(audioCtx.destination);
+                        melOsc.start(now); melOsc.stop(now + 0.2);
+                    }
+                } else if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) {
+                    audioCtx.resume().catch(() => {});
+                }
+            } catch (e) {}
             noteIdx++; bgmTimer = setTimeout(tick, 150);
         }
 
         function playSfx(type) {
-            if (!audioCtx) return;
-            const now = audioCtx.currentTime;
-            const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-            o.connect(g); g.connect(audioCtx.destination);
-            if (type === 'spawn') {
-                o.type = 'sine'; o.frequency.setValueAtTime(880, now);
-                o.frequency.exponentialRampToValueAtTime(440, now + 0.1);
-                g.gain.setValueAtTime(0.03, now); g.gain.linearRampToValueAtTime(0, now + 0.1);
-            } else if (type === 'bomb') {
-                o.type = 'sawtooth'; o.frequency.setValueAtTime(140, now);
-                o.frequency.linearRampToValueAtTime(30, now + 0.6);
-                g.gain.setValueAtTime(0.4, now); g.gain.linearRampToValueAtTime(0, now + 0.8);
-            }
-            o.start(); o.stop(now + 0.8);
+            if (!audioCtx || audioCtx.state !== 'running') return;
+            try {
+                const now = audioCtx.currentTime;
+                const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+                o.connect(g); g.connect(audioCtx.destination);
+                if (type === 'spawn') {
+                    o.type = 'sine'; o.frequency.setValueAtTime(880, now);
+                    o.frequency.exponentialRampToValueAtTime(440, now + 0.1);
+                    g.gain.setValueAtTime(0.03, now); g.gain.linearRampToValueAtTime(0, now + 0.1);
+                } else if (type === 'bomb') {
+                    o.type = 'sawtooth'; o.frequency.setValueAtTime(140, now);
+                    o.frequency.linearRampToValueAtTime(30, now + 0.6);
+                    g.gain.setValueAtTime(0.4, now); g.gain.linearRampToValueAtTime(0, now + 0.8);
+                }
+                o.start(now); o.stop(now + 0.8);
+            } catch (e) {}
         }
 
         function spawn() {
@@ -211,6 +265,7 @@
 
         // 画面のどこを触っても相対移動できる操作システム（指で自機が隠れない）
         window.addEventListener('pointerdown', e => {
+            initAudio();
             if (!isStarted || isGameOver) return;
             isDragging = true;
             lastPointer.x = e.clientX;
