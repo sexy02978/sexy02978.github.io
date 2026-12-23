@@ -19,6 +19,7 @@
             padding: 15px 30px; background: none; border: 2px solid #0ff; color: #0ff;
             font-family: monospace; font-size: 20px; cursor: pointer; margin-top: 25px;
             box-shadow: 0 0 10px rgba(0, 255, 255, 0.3);
+            -webkit-tap-highlight-color: transparent;
         }
         button:active { background: rgba(0, 255, 255, 0.2); }
     </style>
@@ -40,18 +41,74 @@
     <canvas id="gameCanvas"></canvas>
 
 <script>
-const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+// --- オーディオ設定（iOS Safari対応） ---
+let audioCtx = null;
+let audioUnlocked = false;
+
+function initAudio() {
+    try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+
+        if (!audioCtx) {
+            audioCtx = new AudioContextClass();
+        }
+
+        if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+            audioCtx.resume().catch(() => {});
+        }
+
+        if (!audioUnlocked && audioCtx) {
+            // 1. 極短の無音バッファを再生
+            const buffer = audioCtx.createBuffer(1, 1, 22050);
+            const source = audioCtx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(audioCtx.destination);
+            source.start(0);
+
+            // 2. 極小音量のオシレーターを一瞬鳴らしてハードウェア出力をアクティブ化
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            gain.gain.value = 0.0001;
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(0);
+            osc.stop(audioCtx.currentTime + 0.01);
+
+            audioUnlocked = true;
+        }
+    } catch (e) {}
+}
+
+// 画面のどこをタップ/クリックしても初回アンロックが走るように設定
+function unlockOnFirstGesture() {
+    initAudio();
+    if (audioCtx && audioCtx.state === 'running') {
+        document.removeEventListener('touchstart', unlockOnFirstGesture, true);
+        document.removeEventListener('touchend', unlockOnFirstGesture, true);
+        document.removeEventListener('click', unlockOnFirstGesture, true);
+    }
+}
+document.addEventListener('touchstart', unlockOnFirstGesture, { capture: true, passive: true });
+document.addEventListener('touchend', unlockOnFirstGesture, { capture: true, passive: true });
+document.addEventListener('click', unlockOnFirstGesture, { capture: true, passive: true });
+
 function playSound(freq, dur, type='triangle', vol=0.1) {
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + dur);
-    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
-    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + dur);
-    osc.connect(gain); gain.connect(audioCtx.destination);
-    osc.start(); osc.stop(audioCtx.currentTime + dur);
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    try {
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(10, now + dur);
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.linearRampToValueAtTime(0, now + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + dur);
+    } catch (e) {}
 }
 
 const canvas = document.getElementById('gameCanvas');
@@ -129,6 +186,9 @@ window.addEventListener('keyup', (e) => {
 });
 
 startBtn.addEventListener('click', async () => {
+    // 重要：await より先に同期的にオーディオを初期化・アンロックする
+    initAudio();
+
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
         try {
             await DeviceOrientationEvent.requestPermission();
@@ -136,7 +196,6 @@ startBtn.addEventListener('click', async () => {
     }
     window.addEventListener('deviceorientation', handleOrientation);
     startScreen.style.display = 'none';
-    audioCtx.resume();
     resize();
     generateTerrain();
     resetShip();
@@ -144,6 +203,7 @@ startBtn.addEventListener('click', async () => {
 });
 
 function handleInputStart() {
+    initAudio();
     if (gameState === 'GAMEOVER') {
         // 結果表示から0.8秒間は誤タップ（逆噴射の押しっぱなし）を無効化
         if (Date.now() - gameOverTime < 800) return;
@@ -163,10 +223,15 @@ function handleInputStart() {
     }
 }
 
+canvas.addEventListener('touchstart', (e) => {
+    if (e.cancelable) e.preventDefault();
+    handleInputStart();
+}, { passive: false });
 canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     handleInputStart();
 });
+window.addEventListener('touchend', () => { isThrusting = false; }, { passive: true });
 window.addEventListener('pointerup', () => { isThrusting = false; });
 
 function createExplosion(x, y) {
