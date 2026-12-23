@@ -61,20 +61,52 @@
     const LAUNCH_DELAY_FRAMES = 48;
     let launchDelayTimer = 0;
 
-    // --- オーディオ ---
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    // --- オーディオ（iOS Safari対応） ---
+    let audioCtx = null;
+    let audioUnlocked = false;
+
+    function initAudio() {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+
+        if (!audioCtx) {
+            audioCtx = new AudioContextClass();
+        }
+
+        if (audioCtx.state === 'suspended') {
+            audioCtx.resume();
+        }
+
+        // iOS向けアンロック（極短の無音バッファを一度再生）
+        if (!audioUnlocked) {
+            try {
+                const buffer = audioCtx.createBuffer(1, 1, 22050);
+                const source = audioCtx.createBufferSource();
+                source.buffer = buffer;
+                source.connect(audioCtx.destination);
+                if (source.start) {
+                    source.start(0);
+                }
+                audioUnlocked = true;
+            } catch (e) {}
+        }
+    }
+
     function playSoundSync(freq, type, duration) {
-        if (audioCtx.state === 'suspended') audioCtx.resume();
-        setTimeout(() => {
+        if (!audioCtx || audioCtx.state !== 'running') return;
+        try {
+            const now = audioCtx.currentTime;
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
             osc.type = type;
-            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
-            osc.connect(gain); gain.connect(audioCtx.destination);
-            osc.start(); osc.stop(audioCtx.currentTime + duration);
-        }, 20); 
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(0.1, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + duration);
+        } catch (e) {}
     }
 
     // パドル設定（140px開始 → クリアごとに20px縮小 → 最小60px）
@@ -138,7 +170,7 @@
     }, { passive: false });
 
     const startHandler = () => {
-        if (audioCtx.state === 'suspended') audioCtx.resume();
+        initAudio();
         if (gameState !== "PLAYING") { 
             if (gameState === "GAMEOVER" || gameState === "START") { 
                 score = 0; 
@@ -157,7 +189,7 @@
     window.addEventListener("mousedown", startHandler);
     window.addEventListener("touchstart", (e) => {
         startHandler();
-        if (gameState === "PLAYING") handleInput(e.touches[0].clientX);
+        if (gameState === "PLAYING" && e.touches.length > 0) handleInput(e.touches[0].clientX);
     }, { passive: false });
 
     // --- 3種類の破壊エフェクト生成 ---
