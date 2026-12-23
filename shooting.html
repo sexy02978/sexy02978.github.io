@@ -104,15 +104,39 @@ const BLUE = {
     dim:    "#001a44"    // ネイビーブルー（背景グリッド）
 };
 
-// --- サウンドエンジン（Web Audio API） ---
+// --- サウンドエンジン（Web Audio API・iOS Safari対応） ---
 let audioCtx = null;
+let audioUnlocked = false;
+
 function initAudio() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === "suspended") audioCtx.resume();
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+
+    if (!audioCtx) {
+        audioCtx = new AudioContextClass();
+    }
+
+    if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+    }
+
+    // iOS向けアンロック（極短の無音バッファを一度再生）
+    if (!audioUnlocked) {
+        try {
+            const buffer = audioCtx.createBuffer(1, 1, 22050);
+            const source = audioCtx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(audioCtx.destination);
+            if (source.start) {
+                source.start(0);
+            }
+            audioUnlocked = true;
+        } catch (e) {}
+    }
 }
 
 function playTone(freqStart, freqEnd, type, duration, vol = 0.06) {
-    if (!audioCtx) return;
+    if (!audioCtx || audioCtx.state !== "running") return;
     try {
         const now = audioCtx.currentTime;
         const osc = audioCtx.createOscillator();
@@ -132,7 +156,7 @@ function playTone(freqStart, freqEnd, type, duration, vol = 0.06) {
 }
 
 function playPowerUpSound() {
-    if (!audioCtx) return;
+    if (!audioCtx || audioCtx.state !== "running") return;
     const notes = [440, 554, 659, 880, 1108];
     notes.forEach((f, idx) => {
         setTimeout(() => playTone(f, f * 1.05, "square", 0.07, 0.055), idx * 38);
@@ -140,7 +164,7 @@ function playPowerUpSound() {
 }
 
 function playOptionSound() {
-    if (!audioCtx) return;
+    if (!audioCtx || audioCtx.state !== "running") return;
     const notes = [523, 659, 784, 1046, 1318];
     notes.forEach((f, idx) => {
         setTimeout(() => playTone(f, f * 1.08, "triangle", 0.08, 0.065), idx * 42);
@@ -181,6 +205,11 @@ function updatePointer(clientX, clientY) {
     targetX = Math.max(20, Math.min(canvas.width - 20, targetX));
     targetY = Math.max(40, Math.min(canvas.height - 25, targetY));
 }
+
+// iOS Safariで確実に音を出すため touchstart でも直接アンロック
+canvas.addEventListener("touchstart", () => {
+    initAudio();
+}, { passive: true });
 
 canvas.addEventListener("pointerdown", e => {
     e.preventDefault();
