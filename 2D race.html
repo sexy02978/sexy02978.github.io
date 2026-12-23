@@ -48,14 +48,39 @@
 <canvas id="gameCanvas"></canvas>
 
 <script>
-// --- オーディオ設定 ---
-const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+// --- オーディオ設定（iOS Safari対応） ---
+let audioCtx = null;
 let engineOsc = null;
 let engineSubOsc = null;
 let engineGain = null;
+let audioUnlocked = false;
 
 function initAudio() {
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+
+    // 初回ユーザー操作時にAudioContextを作成
+    if (!audioCtx) {
+        audioCtx = new AudioContextClass();
+    }
+
+    // suspended状態なら再開
+    if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+    }
+
+    // iOS向けアンロック（極短の無音バッファを一度再生）
+    if (!audioUnlocked) {
+        const buffer = audioCtx.createBuffer(1, 1, 22050);
+        const source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audioCtx.destination);
+        if (source.start) {
+            source.start(0);
+        }
+        audioUnlocked = true;
+    }
+
     if (engineOsc) return;
 
     engineOsc = audioCtx.createOscillator();
@@ -82,11 +107,12 @@ function initAudio() {
 }
 
 function setEngineVolume(vol) {
-    if (!engineGain) return;
+    if (!engineGain || !audioCtx) return;
     engineGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.08);
 }
 
 function playCrashSound() {
+    if (!audioCtx || audioCtx.state !== 'running') return;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sawtooth';
@@ -100,6 +126,7 @@ function playCrashSound() {
 }
 
 function playScoreSound(isNearMiss = false) {
+    if (!audioCtx || audioCtx.state !== 'running') return;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = isNearMiss ? 'triangle' : 'sine';
@@ -193,19 +220,19 @@ function drawWireframeSportsCar(x, y, w, h, color, tilt = 0, options = {}) {
     ctx.lineJoin = 'round';
     ctx.setLineDash([]);
 
-    // 1. ワイドスポーツボディ外周（フロントスポイラー＋ウエスト絞り＋ワイドリアフェンダー）
+    // 1. ワイドスポーツボディ外周
     const bw = hw * 0.88;
     ctx.beginPath();
-    ctx.moveTo(-bw * 0.62, -hh);            // フロントノーズ左
-    ctx.lineTo(bw * 0.62, -hh);             // フロントノーズ右
-    ctx.lineTo(bw * 0.96, -hh * 0.66);      // フロントフェンダー肩右
-    ctx.lineTo(bw * 0.88, -hh * 0.05);      // サイドインテーク絞り右
-    ctx.lineTo(bw * 1.00, hh * 0.64);       // ワイドリアフェンダー右
-    ctx.lineTo(bw * 0.84, hh);              // リアディフューザー右
-    ctx.lineTo(-bw * 0.84, hh);             // リアディフューザー左
-    ctx.lineTo(-bw * 1.00, hh * 0.64);      // ワイドリアフェンダー左
-    ctx.lineTo(-bw * 0.88, -hh * 0.05);     // サイドインテーク絞り左
-    ctx.lineTo(-bw * 0.96, -hh * 0.66);     // フロントフェンダー肩左
+    ctx.moveTo(-bw * 0.62, -hh);
+    ctx.lineTo(bw * 0.62, -hh);
+    ctx.lineTo(bw * 0.96, -hh * 0.66);
+    ctx.lineTo(bw * 0.88, -hh * 0.05);
+    ctx.lineTo(bw * 1.00, hh * 0.64);
+    ctx.lineTo(bw * 0.84, hh);
+    ctx.lineTo(-bw * 0.84, hh);
+    ctx.lineTo(-bw * 1.00, hh * 0.64);
+    ctx.lineTo(-bw * 0.88, -hh * 0.05);
+    ctx.lineTo(-bw * 0.96, -hh * 0.66);
     ctx.closePath();
     ctx.stroke();
 
@@ -227,7 +254,7 @@ function drawWireframeSportsCar(x, y, w, h, color, tilt = 0, options = {}) {
         ctx.stroke();
     });
 
-    // 3. 絞り込まれたスポーツキャビン（フロントグラス・ルーフ・リアグラス）
+    // 3. 絞り込まれたスポーツキャビン
     const cabTopW = bw * 0.50;
     const cabMidW = bw * 0.56;
     const cabBotW = bw * 0.48;
@@ -252,22 +279,20 @@ function drawWireframeSportsCar(x, y, w, h, color, tilt = 0, options = {}) {
     ctx.lineTo(cabMidW, hh * 0.34);
     ctx.stroke();
 
-    // 4. スポーツカー特有のボンネットライン＆大型リアウイング
+    // 4. ボンネットライン＆大型リアウイング
     ctx.beginPath();
-    // ボンネットのV字エアロライン
     ctx.moveTo(-bw * 0.56, -hh + 3);
     ctx.lineTo(-cabTopW * 0.85, -hh * 0.40);
     ctx.moveTo(bw * 0.56, -hh + 3);
     ctx.lineTo(cabTopW * 0.85, -hh * 0.40);
     ctx.stroke();
 
-    // 大型リアウイング（翼端板付きのワイドスポイラー）
     const wingW = bw * 0.92;
     const wingTopY = hh - 7;
     const wingBotY = hh - 2;
     ctx.strokeRect(-wingW, wingTopY, wingW * 2, wingBotY - wingTopY);
 
-    // 5. 横長のLED風ヘッドライトハイライト
+    // 5. LED風ヘッドライトハイライト
     ctx.save();
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 2;
@@ -297,7 +322,7 @@ function drawWireframeSportsCar(x, y, w, h, color, tilt = 0, options = {}) {
     ctx.restore();
 }
 
-// --- 敵車クラス（横幅10%ワイド化） ---
+// --- 敵車クラス ---
 class Enemy {
     constructor(lane) {
         const types = [
@@ -425,7 +450,7 @@ function startGame() {
 }
 
 function handlePointerDown(e) {
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     initAudio();
 
     if (gameState === 'START') {
@@ -446,7 +471,7 @@ function handlePointerDown(e) {
 
 function handlePointerMove(e) {
     if (!isPointerDown || gameState !== 'PLAYING') return;
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
@@ -461,8 +486,12 @@ function handlePointerUp() {
     isPointerDown = false;
 }
 
+// iOS Safariで確実に音を出すため touchstart も直接登録
+canvas.addEventListener('touchstart', handlePointerDown, { passive: false });
 canvas.addEventListener('pointerdown', handlePointerDown);
+window.addEventListener('touchmove', handlePointerMove, { passive: false });
 window.addEventListener('pointermove', handlePointerMove, { passive: false });
+window.addEventListener('touchend', handlePointerUp);
 window.addEventListener('pointerup', handlePointerUp);
 
 const keys = {};
@@ -512,7 +541,7 @@ function drawRoad() {
         offset += roadSpeed;
     }
 
-    if (engineOsc && engineSubOsc && gameState === 'PLAYING') {
+    if (engineOsc && engineSubOsc && audioCtx && gameState === 'PLAYING') {
         const rpmBoost = Math.abs(player.tilt) * 65;
         const baseFreq = 72 + (roadSpeed * 2.1) + rpmBoost;
         engineOsc.frequency.setTargetAtTime(baseFreq, audioCtx.currentTime, 0.05);
