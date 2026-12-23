@@ -430,13 +430,14 @@
      */
 
     // ----------------------------------------------------------------------------
-    // 1. Web Audio API レトロサウンドエンジン（外部ファイル不要・iOS Safari対応）
+    // 1. Web Audio API レトロサウンドエンジン（外部ファイル不要・iOS Safari徹底対応）
     // ----------------------------------------------------------------------------
     class RetroSoundEngine {
       constructor() {
         this.ctx = null;
         this.muted = false;
         this.noiseBuffer = null;
+        this.unlocked = false;
 
         try {
           const savedMute = localStorage.getItem('vc_muted');
@@ -446,7 +447,7 @@
         }
       }
 
-      // ユーザー操作（タップ/クリック）時に呼び出してAudioContextを有効化
+      // ユーザー操作（タップ/クリック）時に呼び出してAudioContextを確実に有効化
       unlock() {
         try {
           if (!this.ctx) {
@@ -456,12 +457,42 @@
               this._createNoiseBuffer();
             }
           }
-          if (this.ctx && this.ctx.state === 'suspended') {
-            this.ctx.resume();
+          if (!this.ctx) return;
+
+          if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+            this.ctx.resume().catch(() => {});
+          }
+
+          if (!this.unlocked) {
+            // 1. 極短の無音バッファを再生
+            const buffer = this.ctx.createBuffer(1, 1, 22050);
+            const source = this.ctx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(this.ctx.destination);
+            if (source.start) source.start(0);
+
+            // 2. 極小音量のオシレーターを一瞬鳴らしてハードウェア出力をアクティブ化
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            gain.gain.value = 0.0001;
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(0);
+            osc.stop(this.ctx.currentTime + 0.01);
+
+            this.unlocked = true;
           }
         } catch (e) {
           console.warn('AudioContext unlock failed:', e);
         }
+      }
+
+      _ensureRunning() {
+        if (this.muted || !this.ctx) return false;
+        if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+          this.ctx.resume().catch(() => {});
+        }
+        return this.ctx.state === 'running';
       }
 
       _createNoiseBuffer() {
@@ -494,7 +525,7 @@
 
       // 迎撃ミサイル発射音（砲台ごとにわずかにピッチ変化）
       playLaunch(baseIndex = 1) {
-        if (this.muted || !this.ctx) return;
+        if (!this._ensureRunning()) return;
         try {
           const now = this.ctx.currentTime;
           const osc = this.ctx.createOscillator();
@@ -517,7 +548,7 @@
 
       // 爆風音（ホワイトノイズ＋重低音サイン波）
       playExplosion(isHeavy = false) {
-        if (this.muted || !this.ctx || !this.noiseBuffer) return;
+        if (!this._ensureRunning() || !this.noiseBuffer) return;
         try {
           const now = this.ctx.currentTime;
           const duration = isHeavy ? 0.85 : 0.48;
@@ -560,7 +591,7 @@
 
       // MIRV分裂音
       playSplit() {
-        if (this.muted || !this.ctx) return;
+        if (!this._ensureRunning()) return;
         try {
           const now = this.ctx.currentTime;
           const freqs = [980, 1480, 740];
@@ -581,7 +612,7 @@
 
       // 汎用レトロブリップ音
       playBlip(freq = 880, dur = 0.05) {
-        if (this.muted || !this.ctx) return;
+        if (!this._ensureRunning()) return;
         try {
           const now = this.ctx.currentTime;
           const osc = this.ctx.createOscillator();
@@ -599,7 +630,7 @@
 
       // ウェーブクリア・ボーナスファンファーレ
       playFanfare() {
-        if (this.muted || !this.ctx) return;
+        if (!this._ensureRunning()) return;
         try {
           const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
           const now = this.ctx.currentTime;
@@ -620,7 +651,7 @@
 
       // ゲームオーバー音
       playGameOver() {
-        if (this.muted || !this.ctx) return;
+        if (!this._ensureRunning()) return;
         try {
           const notes = [392.00, 369.99, 349.23, 329.63, 261.63];
           const now = this.ctx.currentTime;
@@ -800,6 +831,19 @@
         // コンテキストメニュー（長押し右クリック）防止
         window.addEventListener('contextmenu', e => e.preventDefault());
 
+        // 画面のどこをタップ/クリックしても初回アンロックが走るように設定
+        const unlockOnce = () => {
+          this.sound.unlock();
+          if (this.sound.ctx && this.sound.ctx.state === 'running') {
+            document.removeEventListener('touchstart', unlockOnce, true);
+            document.removeEventListener('touchend', unlockOnce, true);
+            document.removeEventListener('click', unlockOnce, true);
+          }
+        };
+        document.addEventListener('touchstart', unlockOnce, { capture: true, passive: true });
+        document.addEventListener('touchend', unlockOnce, { capture: true, passive: true });
+        document.addEventListener('click', unlockOnce, { capture: true, passive: true });
+
         // ミュート切替
         this.ui.muteBtn.addEventListener('click', e => {
           e.stopPropagation();
@@ -809,12 +853,14 @@
 
         // ゲーム開始ボタン
         const handleStart = e => {
-          e.preventDefault();
+          if (e.cancelable) e.preventDefault();
           e.stopPropagation();
           this.sound.unlock();
           this.startNewGame();
         };
+        this.ui.startBtn.addEventListener('touchstart', () => this.sound.unlock(), { passive: true });
         this.ui.startBtn.addEventListener('click', handleStart);
+        this.ui.retryBtn.addEventListener('touchstart', () => this.sound.unlock(), { passive: true });
         this.ui.retryBtn.addEventListener('click', handleStart);
 
         // PCマウスクリック射撃
@@ -827,7 +873,7 @@
 
         // スマホ・タブレット タッチ射撃（マルチタッチ対応）
         this.canvas.addEventListener('touchstart', e => {
-          e.preventDefault();
+          if (e.cancelable) e.preventDefault();
           this.sound.unlock();
           for (let i = 0; i < e.changedTouches.length; i++) {
             const touch = e.changedTouches[i];
@@ -837,7 +883,7 @@
 
         // タッチムーブでのスクロール防止
         this.canvas.addEventListener('touchmove', e => {
-          e.preventDefault();
+          if (e.cancelable) e.preventDefault();
         }, { passive: false });
       }
 
