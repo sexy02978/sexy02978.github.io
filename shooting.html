@@ -104,9 +104,8 @@ const BLUE = {
     dim:    "#001a44"    // ネイビーブルー（背景グリッド）
 };
 
-// --- サウンドエンジン（Web Audio API・iOS Safari対応） ---
+// --- サウンドエンジン（Web Audio API・iOS Safari強化版） ---
 let audioCtx = null;
-let audioUnlocked = false;
 
 function initAudio() {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -116,27 +115,39 @@ function initAudio() {
         audioCtx = new AudioContextClass();
     }
 
-    if (audioCtx.state === "suspended") {
-        audioCtx.resume();
+    // 状態が suspended または interrupted の場合は毎回 resume を試みる
+    if (audioCtx.state === "suspended" || audioCtx.state === "interrupted") {
+        audioCtx.resume().catch(() => {});
     }
 
-    // iOS向けアンロック（極短の無音バッファを一度再生）
-    if (!audioUnlocked) {
-        try {
-            const buffer = audioCtx.createBuffer(1, 1, 22050);
-            const source = audioCtx.createBufferSource();
-            source.buffer = buffer;
-            source.connect(audioCtx.destination);
-            if (source.start) {
-                source.start(0);
-            }
-            audioUnlocked = true;
-        } catch (e) {}
-    }
+    // iOS向けアンロック（極短の無音バッファを再生）
+    try {
+        const buffer = audioCtx.createBuffer(1, 1, 22050);
+        const source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audioCtx.destination);
+        if (source.start) {
+            source.start(0);
+        } else if (source.noteOn) {
+            source.noteOn(0);
+        }
+    } catch (e) {}
 }
 
+// 画面のどこをタップ・クリック・指を離しても解除を試みる
+["touchstart", "touchend", "pointerdown", "click"].forEach(ev => {
+    window.addEventListener(ev, () => {
+        if (!audioCtx || audioCtx.state !== "running") {
+            initAudio();
+        }
+    }, { capture: true, passive: true });
+});
+
 function playTone(freqStart, freqEnd, type, duration, vol = 0.06) {
-    if (!audioCtx || audioCtx.state !== "running") return;
+    if (!audioCtx) return;
+    if (audioCtx.state === "suspended" || audioCtx.state === "interrupted") {
+        audioCtx.resume().catch(() => {});
+    }
     try {
         const now = audioCtx.currentTime;
         const osc = audioCtx.createOscillator();
@@ -156,7 +167,7 @@ function playTone(freqStart, freqEnd, type, duration, vol = 0.06) {
 }
 
 function playPowerUpSound() {
-    if (!audioCtx || audioCtx.state !== "running") return;
+    if (!audioCtx) return;
     const notes = [440, 554, 659, 880, 1108];
     notes.forEach((f, idx) => {
         setTimeout(() => playTone(f, f * 1.05, "square", 0.07, 0.055), idx * 38);
@@ -164,7 +175,7 @@ function playPowerUpSound() {
 }
 
 function playOptionSound() {
-    if (!audioCtx || audioCtx.state !== "running") return;
+    if (!audioCtx) return;
     const notes = [523, 659, 784, 1046, 1318];
     notes.forEach((f, idx) => {
         setTimeout(() => playTone(f, f * 1.08, "triangle", 0.08, 0.065), idx * 42);
@@ -205,11 +216,6 @@ function updatePointer(clientX, clientY) {
     targetX = Math.max(20, Math.min(canvas.width - 20, targetX));
     targetY = Math.max(40, Math.min(canvas.height - 25, targetY));
 }
-
-// iOS Safariで確実に音を出すため touchstart でも直接アンロック
-canvas.addEventListener("touchstart", () => {
-    initAudio();
-}, { passive: true });
 
 canvas.addEventListener("pointerdown", e => {
     e.preventDefault();
