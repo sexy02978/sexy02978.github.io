@@ -29,57 +29,99 @@
         .ui {
             position: absolute;
             top: 12px;
-            text-align: center;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 16px;
             pointer-events: none;
             width: 100%;
             text-shadow: 0 0 8px #0f0;
             z-index: 10;
         }
-        #score { font-size: 1.8rem; font-weight: bold; margin: 2px; }
+        .ui-scores {
+            text-align: center;
+        }
+        #score { font-size: 1.6rem; font-weight: bold; margin: 2px; }
         #best { font-size: 0.9rem; color: #0ff; text-shadow: 0 0 6px #0ff; }
+        .sound-btn {
+            pointer-events: auto;
+            background-color: #051405;
+            color: #0a0;
+            border: 1.5px solid #0a0;
+            border-radius: 4px;
+            padding: 6px 10px;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 0.85rem;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 0 8px rgba(0, 255, 0, 0.2);
+            white-space: nowrap;
+            touch-action: manipulation;
+        }
+        .sound-btn.is-on {
+            background-color: #002222;
+            color: #0ff;
+            border-color: #0ff;
+            box-shadow: 0 0 12px rgba(0, 255, 255, 0.55);
+            text-shadow: 0 0 6px #0ff;
+        }
     </style>
 </head>
 <body>
 
 <div class="ui">
-    <div id="score">SCORE: 0</div>
-    <div id="best">BEST: 0</div>
+    <div class="ui-scores">
+        <div id="score">SCORE: 0</div>
+        <div id="best">BEST: 0</div>
+    </div>
+    <button id="soundToggleBtn" class="sound-btn" type="button">SOUND: OFF</button>
 </div>
 <canvas id="gameCanvas"></canvas>
 
 <script>
-// --- オーディオ設定（iOS Safari対応） ---
+// --- オーディオ設定（iOS Safari対応強化版＋手動ON/OFF） ---
 let audioCtx = null;
 let engineOsc = null;
 let engineSubOsc = null;
 let engineGain = null;
-let audioUnlocked = false;
+let soundEnabled = false;
+
+const soundToggleBtn = document.getElementById('soundToggleBtn');
+
+function updateSoundButtonUI() {
+    if (soundEnabled) {
+        soundToggleBtn.textContent = 'SOUND: ON';
+        soundToggleBtn.classList.add('is-on');
+    } else {
+        soundToggleBtn.textContent = 'SOUND: OFF';
+        soundToggleBtn.classList.remove('is-on');
+    }
+}
 
 function initAudio() {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextClass) return;
 
-    // 初回ユーザー操作時にAudioContextを作成
     if (!audioCtx) {
         audioCtx = new AudioContextClass();
     }
 
-    // suspended状態なら再開
-    if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
+    if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+        audioCtx.resume().catch(() => {});
     }
 
-    // iOS向けアンロック（極短の無音バッファを一度再生）
-    if (!audioUnlocked) {
+    // iOS向けアンロック（極短の無音バッファを再生）
+    try {
         const buffer = audioCtx.createBuffer(1, 1, 22050);
         const source = audioCtx.createBufferSource();
         source.buffer = buffer;
         source.connect(audioCtx.destination);
         if (source.start) {
             source.start(0);
+        } else if (source.noteOn) {
+            source.noteOn(0);
         }
-        audioUnlocked = true;
-    }
+    } catch (e) {}
 
     if (engineOsc) return;
 
@@ -108,37 +150,66 @@ function initAudio() {
 
 function setEngineVolume(vol) {
     if (!engineGain || !audioCtx) return;
-    engineGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.08);
+    const targetVol = soundEnabled ? vol : 0;
+    engineGain.gain.setTargetAtTime(targetVol, audioCtx.currentTime, 0.08);
 }
 
+// 手動サウンドボタン（タップで確実にiOSの制限解除＆テスト音再生）
+soundToggleBtn.addEventListener('click', () => {
+    soundEnabled = !soundEnabled;
+    updateSoundButtonUI();
+
+    if (soundEnabled) {
+        initAudio();
+        setTimeout(() => {
+            playScoreSound(false);
+            if (gameState === 'PLAYING') {
+                setEngineVolume(0.06);
+            }
+        }, 20);
+    } else {
+        setEngineVolume(0);
+    }
+});
+
 function playCrashSound() {
-    if (!audioCtx || audioCtx.state !== 'running') return;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(130, audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(15, audioCtx.currentTime + 0.6);
-    gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.6);
-    osc.connect(gain).connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.6);
+    if (!soundEnabled || !audioCtx) return;
+    if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+        audioCtx.resume().catch(() => {});
+    }
+    try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(130, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(15, audioCtx.currentTime + 0.6);
+        gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.6);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.6);
+    } catch (e) {}
 }
 
 function playScoreSound(isNearMiss = false) {
-    if (!audioCtx || audioCtx.state !== 'running') return;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = isNearMiss ? 'triangle' : 'sine';
-    osc.frequency.setValueAtTime(isNearMiss ? 1180 : 880, audioCtx.currentTime);
-    if (isNearMiss) {
-        osc.frequency.setValueAtTime(1480, audioCtx.currentTime + 0.06);
+    if (!soundEnabled || !audioCtx) return;
+    if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+        audioCtx.resume().catch(() => {});
     }
-    gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.14);
-    osc.connect(gain).connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.14);
+    try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = isNearMiss ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(isNearMiss ? 1180 : 880, audioCtx.currentTime);
+        if (isNearMiss) {
+            osc.frequency.setValueAtTime(1480, audioCtx.currentTime + 0.06);
+        }
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.14);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.14);
+    } catch (e) {}
 }
 
 // --- ゲーム設定 ---
@@ -431,7 +502,7 @@ let isPointerDown = false;
 let lastPointerX = 0;
 
 function startGame() {
-    initAudio();
+    if (soundEnabled) initAudio();
     score = 0;
     scoreElement.innerText = 'SCORE: 0';
     roadSpeed = 15;
@@ -451,7 +522,7 @@ function startGame() {
 
 function handlePointerDown(e) {
     if (e.cancelable) e.preventDefault();
-    initAudio();
+    if (soundEnabled) initAudio();
 
     if (gameState === 'START') {
         startGame();
@@ -486,7 +557,6 @@ function handlePointerUp() {
     isPointerDown = false;
 }
 
-// iOS Safariで確実に音を出すため touchstart も直接登録
 canvas.addEventListener('touchstart', handlePointerDown, { passive: false });
 canvas.addEventListener('pointerdown', handlePointerDown);
 window.addEventListener('touchmove', handlePointerMove, { passive: false });
@@ -541,7 +611,7 @@ function drawRoad() {
         offset += roadSpeed;
     }
 
-    if (engineOsc && engineSubOsc && audioCtx && gameState === 'PLAYING') {
+    if (engineOsc && engineSubOsc && audioCtx && gameState === 'PLAYING' && soundEnabled) {
         const rpmBoost = Math.abs(player.tilt) * 65;
         const baseFreq = 72 + (roadSpeed * 2.1) + rpmBoost;
         engineOsc.frequency.setTargetAtTime(baseFreq, audioCtx.currentTime, 0.05);
