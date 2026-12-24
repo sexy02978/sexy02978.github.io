@@ -52,9 +52,10 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 8px;
         }
         .hud-row-top {
-            font-size: 0.98em;
+            font-size: 0.92em;
             color: #80f5ff;
         }
         .hud-row-sub {
@@ -62,6 +63,27 @@
             color: #00ccff;
             border-top: 1px solid #003b99;
             padding-top: 3px;
+        }
+        .sound-btn {
+            pointer-events: auto;
+            background-color: #001a44;
+            color: #00ccff;
+            border: 1px solid #0077ff;
+            border-radius: 4px;
+            padding: 3px 8px;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 0.8em;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 0 6px rgba(0, 136, 255, 0.4);
+            white-space: nowrap;
+            touch-action: manipulation;
+        }
+        .sound-btn.is-on {
+            background-color: #003b99;
+            color: #80f5ff;
+            border-color: #80f5ff;
+            box-shadow: 0 0 10px rgba(128, 245, 255, 0.6);
         }
     </style>
 </head>
@@ -71,6 +93,7 @@
             <div>SCORE: <span id="scoreDisplay">000000</span></div>
             <div>STAGE: <span id="stageDisplay">1/5</span></div>
             <div>SHIELD: <span id="lifeDisplay">■■■□□</span></div>
+            <button id="soundToggleBtn" class="sound-btn" type="button">SOUND: OFF</button>
         </div>
         <div class="hud-row hud-row-sub">
             <div>POWER: <span id="powerDisplay">LV.1</span></div>
@@ -87,6 +110,7 @@ const stageDisplay = document.getElementById("stageDisplay");
 const powerDisplay = document.getElementById("powerDisplay");
 const optionDisplay = document.getElementById("optionDisplay");
 const lifeDisplay = document.getElementById("lifeDisplay");
+const soundToggleBtn = document.getElementById("soundToggleBtn");
 
 const MAX_STAGES = 5;
 const STAGE_DURATION_SEC = 120; // ボス到達までの時間：120秒（2分）
@@ -104,8 +128,19 @@ const BLUE = {
     dim:    "#001a44"    // ネイビーブルー（背景グリッド）
 };
 
-// --- サウンドエンジン（Web Audio API・iOS Safari強化版） ---
+// --- サウンドエンジン（Web Audio API・iOS Safari強化版＋手動ボタン対応） ---
 let audioCtx = null;
+let soundEnabled = false;
+
+function updateSoundButtonUI() {
+    if (soundEnabled) {
+        soundToggleBtn.textContent = "SOUND: ON";
+        soundToggleBtn.classList.add("is-on");
+    } else {
+        soundToggleBtn.textContent = "SOUND: OFF";
+        soundToggleBtn.classList.remove("is-on");
+    }
+}
 
 function initAudio() {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -115,12 +150,10 @@ function initAudio() {
         audioCtx = new AudioContextClass();
     }
 
-    // 状態が suspended または interrupted の場合は毎回 resume を試みる
     if (audioCtx.state === "suspended" || audioCtx.state === "interrupted") {
         audioCtx.resume().catch(() => {});
     }
 
-    // iOS向けアンロック（極短の無音バッファを再生）
     try {
         const buffer = audioCtx.createBuffer(1, 1, 22050);
         const source = audioCtx.createBufferSource();
@@ -134,17 +167,31 @@ function initAudio() {
     } catch (e) {}
 }
 
-// 画面のどこをタップ・クリック・指を離しても解除を試みる
-["touchstart", "touchend", "pointerdown", "click"].forEach(ev => {
-    window.addEventListener(ev, () => {
-        if (!audioCtx || audioCtx.state !== "running") {
+// 手動サウンドボタン（クリック・タップで確実にiOSの制限を解除＆テスト音再生）
+soundToggleBtn.addEventListener("click", () => {
+    soundEnabled = !soundEnabled;
+    updateSoundButtonUI();
+
+    if (soundEnabled) {
+        initAudio();
+        // 確認用のテスト音（ピコン）
+        setTimeout(() => {
+            playTone(660, 990, "triangle", 0.09, 0.08);
+        }, 20);
+    }
+});
+
+// キャンバス操作時にもONなら念のため解除を維持
+["touchstart", "pointerdown"].forEach(ev => {
+    canvas.addEventListener(ev, () => {
+        if (soundEnabled && (!audioCtx || audioCtx.state !== "running")) {
             initAudio();
         }
-    }, { capture: true, passive: true });
+    }, { passive: true });
 });
 
 function playTone(freqStart, freqEnd, type, duration, vol = 0.06) {
-    if (!audioCtx) return;
+    if (!soundEnabled || !audioCtx) return;
     if (audioCtx.state === "suspended" || audioCtx.state === "interrupted") {
         audioCtx.resume().catch(() => {});
     }
@@ -167,7 +214,7 @@ function playTone(freqStart, freqEnd, type, duration, vol = 0.06) {
 }
 
 function playPowerUpSound() {
-    if (!audioCtx) return;
+    if (!soundEnabled || !audioCtx) return;
     const notes = [440, 554, 659, 880, 1108];
     notes.forEach((f, idx) => {
         setTimeout(() => playTone(f, f * 1.05, "square", 0.07, 0.055), idx * 38);
@@ -175,7 +222,7 @@ function playPowerUpSound() {
 }
 
 function playOptionSound() {
-    if (!audioCtx) return;
+    if (!soundEnabled || !audioCtx) return;
     const notes = [523, 659, 784, 1046, 1318];
     notes.forEach((f, idx) => {
         setTimeout(() => playTone(f, f * 1.08, "triangle", 0.08, 0.065), idx * 42);
@@ -219,7 +266,7 @@ function updatePointer(clientX, clientY) {
 
 canvas.addEventListener("pointerdown", e => {
     e.preventDefault();
-    initAudio();
+    if (soundEnabled) initAudio();
     if (activePointerId !== null && activePointerId !== e.pointerId) return;
 
     activePointerId = e.pointerId;
