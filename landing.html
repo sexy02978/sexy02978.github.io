@@ -7,7 +7,7 @@
     <style>
         body { margin: 0; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; font-family: monospace; }
         canvas { display: block; }
-        #ui { position: absolute; top: 12px; left: 12px; color: #0f0; pointer-events: none; text-shadow: 0 0 5px #0f0; font-size: 16px; line-height: 1.4; }
+        #ui { position: absolute; top: 12px; left: 12px; color: #0f0; pointer-events: none; text-shadow: 0 0 5px #0f0; font-size: 16px; line-height: 1.4; z-index: 10; }
         .danger { color: #f33; text-shadow: 0 0 5px #f00; }
         .safe { color: #0f0; text-shadow: 0 0 5px #0f0; }
         #start-screen {
@@ -22,9 +22,33 @@
             -webkit-tap-highlight-color: transparent;
         }
         button:active { background: rgba(0, 255, 255, 0.2); }
+        #soundToggleBtn {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            margin-top: 0;
+            padding: 6px 12px;
+            font-size: 13px;
+            font-weight: bold;
+            background: rgba(0, 20, 0, 0.8);
+            border: 1.5px solid #0a0;
+            color: #0a0;
+            box-shadow: 0 0 6px rgba(0, 255, 0, 0.2);
+            z-index: 120;
+            touch-action: manipulation;
+        }
+        #soundToggleBtn.is-on {
+            background: rgba(0, 35, 35, 0.9);
+            border-color: #0ff;
+            color: #0ff;
+            text-shadow: 0 0 6px #0ff;
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.55);
+        }
     </style>
 </head>
 <body>
+    <button id="soundToggleBtn" type="button">SOUND: OFF</button>
+
     <div id="start-screen">
         <div style="font-size: 28px; font-weight: bold; letter-spacing: 2px; text-shadow: 0 0 10px #0ff;">VECTOR LANDER</div>
         <div style="font-size: 14px; margin-top: 12px; color: #fff;">TILT DEVICE TO STEER / HOLD TO THRUST</div>
@@ -41,9 +65,20 @@
     <canvas id="gameCanvas"></canvas>
 
 <script>
-// --- オーディオ設定（iOS Safari対応） ---
+// --- オーディオ設定（iOS Safari対応強化版＋手動ON/OFF） ---
 let audioCtx = null;
-let audioUnlocked = false;
+let soundEnabled = false;
+const soundToggleBtn = document.getElementById('soundToggleBtn');
+
+function updateSoundButtonUI() {
+    if (soundEnabled) {
+        soundToggleBtn.textContent = 'SOUND: ON';
+        soundToggleBtn.classList.add('is-on');
+    } else {
+        soundToggleBtn.textContent = 'SOUND: OFF';
+        soundToggleBtn.classList.remove('is-on');
+    }
+}
 
 function initAudio() {
     try {
@@ -58,43 +93,49 @@ function initAudio() {
             audioCtx.resume().catch(() => {});
         }
 
-        if (!audioUnlocked && audioCtx) {
-            // 1. 極短の無音バッファを再生
-            const buffer = audioCtx.createBuffer(1, 1, 22050);
-            const source = audioCtx.createBufferSource();
-            source.buffer = buffer;
-            source.connect(audioCtx.destination);
+        // 1. 極短の無音バッファを再生してアンロック
+        const buffer = audioCtx.createBuffer(1, 1, 22050);
+        const source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audioCtx.destination);
+        if (source.start) {
             source.start(0);
-
-            // 2. 極小音量のオシレーターを一瞬鳴らしてハードウェア出力をアクティブ化
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            gain.gain.value = 0.0001;
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
-            osc.start(0);
-            osc.stop(audioCtx.currentTime + 0.01);
-
-            audioUnlocked = true;
+        } else if (source.noteOn) {
+            source.noteOn(0);
         }
+
+        // 2. 極小音量のオシレーターを一瞬鳴らしてハードウェア出力をアクティブ化
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        gain.gain.value = 0.0001;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(0);
+        osc.stop(audioCtx.currentTime + 0.01);
     } catch (e) {}
 }
 
-// 画面のどこをタップ/クリックしても初回アンロックが走るように設定
-function unlockOnFirstGesture() {
-    initAudio();
-    if (audioCtx && audioCtx.state === 'running') {
-        document.removeEventListener('touchstart', unlockOnFirstGesture, true);
-        document.removeEventListener('touchend', unlockOnFirstGesture, true);
-        document.removeEventListener('click', unlockOnFirstGesture, true);
+// 手動サウンドボタン（タップで確実にiOSの制限解除＆テスト音再生）
+soundToggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    soundEnabled = !soundEnabled;
+    updateSoundButtonUI();
+
+    if (soundEnabled) {
+        initAudio();
+        setTimeout(() => {
+            playSound(660, 0.08, 'sine', 0.08);
+        }, 20);
     }
-}
-document.addEventListener('touchstart', unlockOnFirstGesture, { capture: true, passive: true });
-document.addEventListener('touchend', unlockOnFirstGesture, { capture: true, passive: true });
-document.addEventListener('click', unlockOnFirstGesture, { capture: true, passive: true });
+});
+soundToggleBtn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+soundToggleBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
 
 function playSound(freq, dur, type='triangle', vol=0.1) {
-    if (!audioCtx || audioCtx.state !== 'running') return;
+    if (!soundEnabled || !audioCtx) return;
+    if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+        audioCtx.resume().catch(() => {});
+    }
     try {
         const now = audioCtx.currentTime;
         const osc = audioCtx.createOscillator();
@@ -186,8 +227,7 @@ window.addEventListener('keyup', (e) => {
 });
 
 startBtn.addEventListener('click', async () => {
-    // 重要：await より先に同期的にオーディオを初期化・アンロックする
-    initAudio();
+    if (soundEnabled) initAudio();
 
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
         try {
@@ -203,7 +243,7 @@ startBtn.addEventListener('click', async () => {
 });
 
 function handleInputStart() {
-    initAudio();
+    if (soundEnabled) initAudio();
     if (gameState === 'GAMEOVER') {
         // 結果表示から0.8秒間は誤タップ（逆噴射の押しっぱなし）を無効化
         if (Date.now() - gameOverTime < 800) return;
