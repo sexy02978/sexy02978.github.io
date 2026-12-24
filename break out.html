@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>Wireframe Breakout - Perfectly Centered</title>
+    <title>WIREFRAME BLOCK</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <style>
         body { 
@@ -31,8 +31,32 @@
         .info { 
             margin-bottom: 15px; 
             font-size: 1.2em;
-            pointer-events: none; 
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 18px;
             text-shadow: 0 0 10px #00ffff;
+        }
+        .sound-btn {
+            background-color: #001a1a;
+            color: #008888;
+            border: 1.5px solid #008888;
+            border-radius: 4px;
+            padding: 4px 10px;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 0.72em;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 0 6px rgba(0, 255, 255, 0.2);
+            white-space: nowrap;
+            touch-action: manipulation;
+        }
+        .sound-btn.is-on {
+            background-color: #003333;
+            color: #00ffff;
+            border-color: #00ffff;
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.65);
+            text-shadow: 0 0 6px #00ffff;
         }
         .guide {
             margin-top: 20px;
@@ -42,7 +66,10 @@
     </style>
 </head>
 <body>
-<div class="info">SCORE: <span id="scoreDisplay">00000</span></div>
+<div class="info">
+    <div>SCORE: <span id="scoreDisplay">00000</span></div>
+    <button id="soundToggleBtn" class="sound-btn" type="button">SOUND: OFF</button>
+</div>
 <canvas id="gameCanvas" width="800" height="600"></canvas>
 <div class="guide">画面の下の方をスライドして操作できます</div>
 
@@ -50,6 +77,7 @@
     const canvas = document.getElementById("gameCanvas");
     const ctx = canvas.getContext("2d");
     const scoreDisplay = document.getElementById("scoreDisplay");
+    const soundToggleBtn = document.getElementById("soundToggleBtn");
 
     const THEME_COLOR = "#00ffff";
     const THEME_RGB = "0, 255, 255";
@@ -61,9 +89,19 @@
     const LAUNCH_DELAY_FRAMES = 48;
     let launchDelayTimer = 0;
 
-    // --- オーディオ（iOS Safari対応） ---
+    // --- オーディオ（iOS Safari対応強化版＋手動ON/OFF） ---
     let audioCtx = null;
-    let audioUnlocked = false;
+    let soundEnabled = false;
+
+    function updateSoundButtonUI() {
+        if (soundEnabled) {
+            soundToggleBtn.textContent = "SOUND: ON";
+            soundToggleBtn.classList.add("is-on");
+        } else {
+            soundToggleBtn.textContent = "SOUND: OFF";
+            soundToggleBtn.classList.remove("is-on");
+        }
+    }
 
     function initAudio() {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -73,27 +111,45 @@
             audioCtx = new AudioContextClass();
         }
 
-        if (audioCtx.state === 'suspended') {
-            audioCtx.resume();
+        if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+            audioCtx.resume().catch(() => {});
         }
 
-        // iOS向けアンロック（極短の無音バッファを一度再生）
-        if (!audioUnlocked) {
-            try {
-                const buffer = audioCtx.createBuffer(1, 1, 22050);
-                const source = audioCtx.createBufferSource();
-                source.buffer = buffer;
-                source.connect(audioCtx.destination);
-                if (source.start) {
-                    source.start(0);
-                }
-                audioUnlocked = true;
-            } catch (e) {}
-        }
+        // iOS向けアンロック（極短の無音バッファを再生）
+        try {
+            const buffer = audioCtx.createBuffer(1, 1, 22050);
+            const source = audioCtx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(audioCtx.destination);
+            if (source.start) {
+                source.start(0);
+            } else if (source.noteOn) {
+                source.noteOn(0);
+            }
+        } catch (e) {}
     }
 
+    // 手動サウンドボタン（タップで確実にiOSの制限解除＆テスト音再生）
+    soundToggleBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        soundEnabled = !soundEnabled;
+        updateSoundButtonUI();
+
+        if (soundEnabled) {
+            initAudio();
+            setTimeout(() => {
+                playSoundSync(660, 'sine', 0.08);
+            }, 20);
+        }
+    });
+    soundToggleBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+    soundToggleBtn.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });
+
     function playSoundSync(freq, type, duration) {
-        if (!audioCtx || audioCtx.state !== 'running') return;
+        if (!soundEnabled || !audioCtx) return;
+        if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+            audioCtx.resume().catch(() => {});
+        }
         try {
             const now = audioCtx.currentTime;
             const osc = audioCtx.createOscillator();
@@ -169,8 +225,9 @@
         if (e.touches.length > 0) handleInput(e.touches[0].clientX);
     }, { passive: false });
 
-    const startHandler = () => {
-        initAudio();
+    const startHandler = (e) => {
+        if (e && e.target === soundToggleBtn) return;
+        if (soundEnabled) initAudio();
         if (gameState !== "PLAYING") { 
             if (gameState === "GAMEOVER" || gameState === "START") { 
                 score = 0; 
@@ -188,7 +245,8 @@
     };
     window.addEventListener("mousedown", startHandler);
     window.addEventListener("touchstart", (e) => {
-        startHandler();
+        if (e.target === soundToggleBtn) return;
+        startHandler(e);
         if (gameState === "PLAYING" && e.touches.length > 0) handleInput(e.touches[0].clientX);
     }, { passive: false });
 
@@ -443,7 +501,7 @@
         } else {
             ctx.shadowBlur = 15; ctx.shadowColor = THEME_COLOR; ctx.textAlign = "center";
             ctx.font = "bold 50px 'Courier New'";
-            ctx.strokeText(gameState === "START" ? "WIRE BREAKOUT" : "GAME OVER", canvas.width/2, canvas.height/2);
+            ctx.strokeText(gameState === "START" ? "WIREFRAME BLOCK" : "GAME OVER", canvas.width/2, canvas.height/2);
             ctx.font = "20px 'Courier New'";
             ctx.strokeText("TAP TO START", canvas.width/2, canvas.height/2 + 50);
         }
