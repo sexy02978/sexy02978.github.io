@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>ASTRO DODGE v1.60 - Enhanced Trail & Control</title>
+    <title>ASTRO DODGE v1.61 - Sound Toggle</title>
     <style>
         body { 
             margin: 0; padding: 0; overflow: hidden; background: #000; color: #fff; 
@@ -24,19 +24,47 @@
         .tap-hint { color: #ff0; font-size: 1.2rem; pointer-events: none; animation: blink 1.5s infinite; }
         .sub-hint { color: #aaa; font-size: 0.85rem; margin-top: 12px; pointer-events: none; }
         @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.2; } 100% { opacity: 1; } }
+
+        /* 音のON/OFFスイッチ（画面右上・最前面） */
+        #soundBtn {
+            position: fixed;
+            top: 16px;
+            right: 16px;
+            z-index: 20000;
+            background: rgba(0, 15, 25, 0.75);
+            color: #0df;
+            border: 1.5px solid #0df;
+            box-shadow: 0 0 10px rgba(0, 221, 255, 0.4);
+            font-family: monospace, sans-serif;
+            font-size: 0.9rem;
+            font-weight: bold;
+            padding: 8px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            letter-spacing: 1px;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #soundBtn.muted {
+            color: #777;
+            border-color: #555;
+            box-shadow: none;
+        }
     </style>
 </head>
 <body>
 
     <canvas id="gameCanvas"></canvas>
     
+    <!-- サウンド切り替えボタン -->
+    <button id="soundBtn" type="button">SOUND: ON</button>
+
     <div id="ui">
         <h1 id="title">ASTRO DODGE</h1>
         <p id="res">SURVIVE THE VOID</p>
         <p id="best">BEST TIME: 0.0s</p>
         <p class="tap-hint" id="tapHint">TAP TO SYNC</p>
         <p class="sub-hint">SLIDE ANYWHERE TO STEER</p>
-        <p style="font-size:0.7rem; color:#555; margin-top:30px;">v1.60 / FADING TRAIL / RELATIVE STEER / SPAWN WARNING</p>
+        <p style="font-size:0.7rem; color:#555; margin-top:30px;">v1.61 / SOUND SWITCH / FADING TRAIL / RELATIVE STEER</p>
     </div>
 
     <script>
@@ -46,6 +74,7 @@
         const resEl = document.getElementById('res');
         const bestEl = document.getElementById('best');
         const tapHintEl = document.getElementById('tapHint');
+        const soundBtn = document.getElementById('soundBtn');
 
         let W = window.innerWidth, H = window.innerHeight;
         cvs.width = W; cvs.height = H;
@@ -73,10 +102,12 @@
         let shakeTime = 0;
         
         let audioCtx = null, audioUnlocked = false, bgmTimer = null, noteIdx = 0;
+        let isSoundOn = true;
         const melody = [196, 220, 233, 261, 293, 311, 349, 392];
 
         // --- iOS Safari徹底対応オーディオ初期化 ---
         function initAudio() {
+            if (!isSoundOn) return;
             try {
                 const AudioContextClass = window.AudioContext || window.webkitAudioContext;
                 if (!AudioContextClass) return;
@@ -90,14 +121,12 @@
                 }
 
                 if (!audioUnlocked && audioCtx) {
-                    // 1. 極短の無音バッファを再生
                     const buffer = audioCtx.createBuffer(1, 1, 22050);
                     const source = audioCtx.createBufferSource();
                     source.buffer = buffer;
                     source.connect(audioCtx.destination);
                     if (source.start) source.start(0);
 
-                    // 2. 極小音量のオシレーターを一瞬鳴らしてハードウェア出力をアクティブ化
                     const osc = audioCtx.createOscillator();
                     const gain = audioCtx.createGain();
                     gain.gain.value = 0.0001;
@@ -111,7 +140,24 @@
             } catch (e) {}
         }
 
+        // --- サウンドスイッチのタップイベント ---
+        soundBtn.addEventListener('pointerdown', (e) => {
+            e.stopPropagation(); // ゲーム開始や自機操作の誤作動を防ぐ
+            if (e.cancelable) e.preventDefault();
+
+            isSoundOn = !isSoundOn;
+            if (isSoundOn) {
+                soundBtn.innerText = 'SOUND: ON';
+                soundBtn.classList.remove('muted');
+                initAudio();
+            } else {
+                soundBtn.innerText = 'SOUND: OFF';
+                soundBtn.classList.add('muted');
+            }
+        });
+
         function unlockOnFirstGesture() {
+            if (!isSoundOn) return;
             initAudio();
             if (audioCtx && audioCtx.state === 'running') {
                 document.removeEventListener('touchstart', unlockOnFirstGesture, true);
@@ -175,6 +221,7 @@
 
         ui.addEventListener('touchstart', () => { initAudio(); }, { passive: true });
         ui.addEventListener('pointerdown', (e) => {
+            if (e.target === soundBtn) return;
             if (e.cancelable) e.preventDefault();
             initAudio();
             if (!isStarted) {
@@ -187,29 +234,31 @@
         function tick() {
             if (!isStarted || isGameOver) return;
             try {
-                if (audioCtx && audioCtx.state === 'running') {
-                    const now = audioCtx.currentTime;
-                    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
-                    osc.type = 'square'; osc.frequency.setValueAtTime(noteIdx % 4 === 0 ? 98 : 49, now);
-                    gain.gain.setValueAtTime(0.04, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-                    osc.connect(gain); gain.connect(audioCtx.destination);
-                    osc.start(now); osc.stop(now + 0.1);
-                    if (noteIdx % 8 === 0) {
-                        const melOsc = audioCtx.createOscillator(), melGain = audioCtx.createGain();
-                        melOsc.type = 'sawtooth'; melOsc.frequency.setValueAtTime(melody[Math.floor(Math.random() * melody.length)], now);
-                        melGain.gain.setValueAtTime(0.02, now); melGain.gain.linearRampToValueAtTime(0, now + 0.2);
-                        melOsc.connect(melGain); melGain.connect(audioCtx.destination);
-                        melOsc.start(now); melOsc.stop(now + 0.2);
+                if (isSoundOn) {
+                    if (audioCtx && audioCtx.state === 'running') {
+                        const now = audioCtx.currentTime;
+                        const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+                        osc.type = 'square'; osc.frequency.setValueAtTime(noteIdx % 4 === 0 ? 98 : 49, now);
+                        gain.gain.setValueAtTime(0.04, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+                        osc.connect(gain); gain.connect(audioCtx.destination);
+                        osc.start(now); osc.stop(now + 0.1);
+                        if (noteIdx % 8 === 0) {
+                            const melOsc = audioCtx.createOscillator(), melGain = audioCtx.createGain();
+                            melOsc.type = 'sawtooth'; melOsc.frequency.setValueAtTime(melody[Math.floor(Math.random() * melody.length)], now);
+                            melGain.gain.setValueAtTime(0.02, now); melGain.gain.linearRampToValueAtTime(0, now + 0.2);
+                            melOsc.connect(melGain); melGain.connect(audioCtx.destination);
+                            melOsc.start(now); melOsc.stop(now + 0.2);
+                        }
+                    } else if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) {
+                        audioCtx.resume().catch(() => {});
                     }
-                } else if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) {
-                    audioCtx.resume().catch(() => {});
                 }
             } catch (e) {}
             noteIdx++; bgmTimer = setTimeout(tick, 150);
         }
 
         function playSfx(type) {
-            if (!audioCtx || audioCtx.state !== 'running') return;
+            if (!isSoundOn || !audioCtx || audioCtx.state !== 'running') return;
             try {
                 const now = audioCtx.currentTime;
                 const o = audioCtx.createOscillator(), g = audioCtx.createGain();
@@ -241,7 +290,7 @@
                 wX: (Math.random()-0.5)*35, wY: (Math.random()-0.5)*35,
                 spin: Math.random() * Math.PI * 2,
                 spinSpd: (type === 'B' ? 0.12 : 0.05) * (Math.random() < 0.5 ? 1 : -1),
-                grace: 35 // 出現直後の無敵＆警告フレーム（約0.6秒）
+                grace: 35
             });
             playSfx('spawn');
         }
@@ -263,8 +312,8 @@
             }
         }
 
-        // 画面のどこを触っても相対移動できる操作システム（指で自機が隠れない）
         window.addEventListener('pointerdown', e => {
+            if (e.target === soundBtn) return;
             initAudio();
             if (!isStarted || isGameOver) return;
             isDragging = true;
@@ -288,7 +337,6 @@
 
         function loop() {
             ctx.save();
-            // 被弾時の画面シェイク
             if (shakeTime > 0) {
                 const mag = shakeTime * 0.6;
                 ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
@@ -305,7 +353,6 @@
                 ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.3); ctx.fill();
             }
 
-            // 爆発パーティクルの更新・描画
             for (let i = particles.length - 1; i >= 0; i--) {
                 const p = particles[i];
                 p.x += p.vx;
@@ -335,21 +382,19 @@
                 frame++; score++; 
                 if (frame % 150 === 0) spawn();
 
-                // 尾っぽの記録（時間経過で自然にフェードアウトする仕組み）
                 player.trail.push({ x: player.x, y: player.y, life: 1.0 });
                 for (let t of player.trail) {
-                    t.life -= 0.04; // 約25フレームかけてうっすら消える
+                    t.life -= 0.04;
                 }
                 player.trail = player.trail.filter(t => t.life > 0);
 
-                // 尾っぽの描画（先端に向かって透明度・太さ・発光が滑らかに消える）
                 if (player.trail.length > 1) {
                     ctx.save();
                     ctx.lineCap = 'round';
                     for (let k = 1; k < player.trail.length; k++) {
                         const p1 = player.trail[k - 1];
                         const p2 = player.trail[k];
-                        const ratio = p2.life; // 0.0(先端) 〜 1.0(自機直後)
+                        const ratio = p2.life;
                         
                         ctx.beginPath();
                         ctx.moveTo(p1.x, p1.y);
@@ -363,13 +408,11 @@
                     ctx.restore();
                 }
 
-                // 敵の更新と描画
                 for (let i = enemies.length - 1; i >= 0; i--) {
                     let e = enemies[i];
                     e.spin += e.spinSpd;
                     const eCol = (e.type==='Y'?'#ff0':(e.type==='R'?'#f44':'#0df'));
 
-                    // 出現直後の警告リング演出
                     if (e.grace > 0) {
                         e.grace--;
                         ctx.save();
@@ -418,19 +461,16 @@
                         tapHintEl.style.visibility = 'hidden';
                         ui.style.display = 'flex';
 
-                        // 0.8秒後にリトライ案内を表示（誤タップ防止）
                         setTimeout(() => {
                             if (isGameOver) tapHintEl.style.visibility = 'visible';
                         }, 800);
                     }
                 }
 
-                // 自機の描画
                 const pCol = ['#0df', '#fff'][Math.floor(frame/5)%2];
                 const pSize = isDragging ? 20 : 16;
                 drawStarWireframe(player.x, player.y, 5, pSize, pSize/2.2, pCol, 3, 20, frame * 0.03);
 
-                // プレイ中のUI表示
                 ctx.fillStyle = "#fff"; 
                 ctx.font = "bold 16px monospace";
                 ctx.fillText("TIME: " + (score/60).toFixed(1) + "s", 20, 36);
