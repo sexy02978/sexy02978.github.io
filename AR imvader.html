@@ -42,7 +42,47 @@
       width: 100%;
       height: 100%;
       z-index: 20;
-      pointer-events: none;
+      touch-action: manipulation;
+      cursor: crosshair;
+    }
+
+    #topLeftBar {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 35;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .topBtn {
+      background: rgba(5, 12, 22, 0.78);
+      color: #e6ffff;
+      border: 1px solid rgba(0, 255, 200, 0.55);
+      border-radius: 999px;
+      padding: 7px 13px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    .topBtn.soundOn {
+      background: rgba(0, 255, 200, 0.22);
+      border-color: #00ffc8;
+      color: #00ffc8;
+    }
+
+    .topBtn.soundOff {
+      background: rgba(5, 12, 22, 0.78);
+      border-color: rgba(255, 255, 255, 0.35);
+      color: #aab8c2;
+    }
+
+    #camBtnTop.live {
+      display: none;
     }
 
     #hud {
@@ -62,6 +102,15 @@
       -webkit-backdrop-filter: blur(6px);
     }
 
+    #scoreBadge {
+      font-weight: 800;
+      color: #ffe600;
+      letter-spacing: 0.04em;
+      font-variant-numeric: tabular-nums;
+      padding-right: 4px;
+      border-right: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
     .dot {
       width: 8px;
       height: 8px;
@@ -71,29 +120,8 @@
 
     #modeText {
       font-weight: 700;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
       color: #00ffc8;
-    }
-
-    #camBtnTop {
-      position: fixed;
-      top: 12px;
-      left: 12px;
-      z-index: 35;
-      background: rgba(0, 255, 200, 0.2);
-      color: #e6ffff;
-      border: 1px solid #00ffc8;
-      border-radius: 999px;
-      padding: 7px 14px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-    }
-
-    #camBtnTop.live {
-      display: none;
     }
 
     #panelToggle {
@@ -146,7 +174,7 @@
     .row:last-child { margin-bottom: 0; }
 
     .row label {
-      min-width: 72px;
+      min-width: 76px;
       color: #9ed8ff;
     }
 
@@ -158,16 +186,18 @@
     .btns {
       display: flex;
       gap: 8px;
+      flex-wrap: wrap;
     }
 
     button.action {
       flex: 1;
-      padding: 9px 10px;
+      min-width: 78px;
+      padding: 9px 8px;
       border-radius: 8px;
       border: 1px solid rgba(0, 255, 200, 0.5);
       background: rgba(0, 255, 200, 0.12);
       color: #e6ffff;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       cursor: pointer;
     }
@@ -187,9 +217,13 @@
   <canvas id="demoCanvas"></canvas>
   <canvas id="alienCanvas"></canvas>
 
-  <button id="camBtnTop">カメラ起動</button>
+  <div id="topLeftBar">
+    <button id="soundBtn" class="topBtn soundOn">音 ON</button>
+    <button id="camBtnTop" class="topBtn">カメラ起動</button>
+  </div>
 
   <div id="hud">
+    <span id="scoreBadge">HIT 0</span>
     <span id="modeText">INIT</span>
     <span class="dot" id="dot0"></span>
     <span class="dot" id="dot1"></span>
@@ -208,6 +242,7 @@
     <div class="btns">
       <button class="action" id="camBtn">カメラ再試行</button>
       <button class="action" id="pauseBtn">一時停止</button>
+      <button class="action" id="resetScoreBtn">0点</button>
       <button class="action capture" id="captureBtn">撮影保存</button>
     </div>
   </div>
@@ -222,9 +257,11 @@
       const alienCanvas = document.getElementById('alienCanvas');
       const ctx = alienCanvas.getContext('2d');
 
-      const modeText = document.getElementById('modeText');
+      const soundBtn = document.getElementById('soundBtn');
       const camBtnTop = document.getElementById('camBtnTop');
       const camBtn = document.getElementById('camBtn');
+      const scoreBadge = document.getElementById('scoreBadge');
+      const modeText = document.getElementById('modeText');
       const dots = [
         document.getElementById('dot0'),
         document.getElementById('dot1'),
@@ -235,6 +272,7 @@
       const sizeVal = document.getElementById('sizeVal');
       const speedVal = document.getElementById('speedVal');
       const pauseBtn = document.getElementById('pauseBtn');
+      const resetScoreBtn = document.getElementById('resetScoreBtn');
       const captureBtn = document.getElementById('captureBtn');
       const controls = document.getElementById('controls');
       const panelToggle = document.getElementById('panelToggle');
@@ -338,11 +376,134 @@
       let height = window.innerHeight;
       let isDemoMode = false;
       let isPaused = false;
+      let soundEnabled = true;
+      let score = 0;
       let currentStream = null;
       let sizeMultiplier = parseFloat(sizeSlider.value);
       let durationMs = parseFloat(speedSlider.value) * 1000;
       let lastTime = performance.now();
       let gridOffset = 0;
+
+      // 爆発ドット & ヒット演出用
+      let particles = [];
+      let popTexts = [];
+
+      // --- Web Audio API（iOSアンロック対応） ---
+      let audioCtx = null;
+
+      function ensureAudio() {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return null;
+        if (!audioCtx) {
+          audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      }
+
+      function unlockAudio() {
+        const ac = ensureAudio();
+        if (!ac) return;
+        try {
+          const buffer = ac.createBuffer(1, 1, 22050);
+          const source = ac.createBufferSource();
+          source.buffer = buffer;
+          source.connect(ac.destination);
+          source.start(0);
+        } catch (e) {}
+      }
+
+      window.addEventListener('pointerdown', unlockAudio, { once: true });
+      window.addEventListener('touchstart', unlockAudio, { once: true });
+
+      // 出現音（短いピポッ）
+      function playSpawnSound() {
+        if (!soundEnabled) return;
+        const ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+
+        const now = ac.currentTime;
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(980, now + 0.09);
+
+        gain.gain.setValueAtTime(0.05, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(now);
+        osc.stop(now + 0.12);
+      }
+
+      // 接近音（迫ったときの警告パルス）
+      function playApproachSound() {
+        if (!soundEnabled) return;
+        const ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+
+        const now = ac.currentTime;
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(240, now);
+        osc.frequency.exponentialRampToValueAtTime(150, now + 0.14);
+
+        gain.gain.setValueAtTime(0.06, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(now);
+        osc.stop(now + 0.17);
+      }
+
+      // 撃退爆発SE（レトロなノイズ＋下降矩形波）
+      function playHitSound() {
+        if (!soundEnabled) return;
+        const ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+
+        const now = ac.currentTime;
+
+        // 下降トーン
+        const osc = ac.createOscillator();
+        const oscGain = ac.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(680, now);
+        osc.frequency.exponentialRampToValueAtTime(85, now + 0.22);
+
+        oscGain.gain.setValueAtTime(0.11, now);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+        osc.connect(oscGain);
+        oscGain.connect(ac.destination);
+        osc.start(now);
+        osc.stop(now + 0.25);
+
+        // レトロ爆発ノイズ
+        const sampleRate = ac.sampleRate;
+        const length = Math.floor(sampleRate * 0.22);
+        const noiseBuffer = ac.createBuffer(1, length, sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+          data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+        }
+
+        const noise = ac.createBufferSource();
+        noise.buffer = noiseBuffer;
+        const noiseGain = ac.createGain();
+        noiseGain.gain.setValueAtTime(0.16, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+        noise.connect(noiseGain);
+        noiseGain.connect(ac.destination);
+        noise.start(now);
+      }
 
       function resize() {
         width = window.innerWidth;
@@ -359,24 +520,44 @@
         return arr[Math.floor(Math.random() * arr.length)];
       }
 
-      // 出現位置と軌道（画面内のさまざまな場所から発生し、少し広がる）
       function randomizeAlien(alien) {
         alien.spriteIndex = Math.floor(Math.random() * SPRITES.length);
         alien.color = randomItem(COLORS);
-
         alien.startX = 0.15 + Math.random() * 0.70;
-        alien.startY = 0.15 + Math.random() * 0.65;
+        alien.startY = 0.16 + Math.random() * 0.62;
 
         const dx = alien.startX - 0.5;
         const dy = alien.startY - 0.5;
         alien.driftX = dx * (0.25 + Math.random() * 0.35) + (Math.random() - 0.5) * 0.12;
         alien.driftY = dy * (0.20 + Math.random() * 0.30) + (Math.random() - 0.5) * 0.10;
         alien.phaseOffset = Math.random() * Math.PI * 2;
+        alien.approachPlayed = false;
+      }
+
+      // 現在の座標とサイズを計算（描画・当たり判定で共通化）
+      function getAlienMetrics(alien, now) {
+        const t = alien.progress;
+        const ease = Math.pow(t, 2.2);
+        const minDim = Math.min(width, height);
+        const baseScale = 0.06 + ease * 1.15;
+        const pixelSize = Math.max(1, (minDim * 0.032) * baseScale * sizeMultiplier);
+
+        const sprite = SPRITES[alien.spriteIndex][Math.floor(now / 260 + alien.id) % 2];
+        const rows = sprite.length;
+        const cols = sprite[0].length;
+        const spriteW = cols * pixelSize;
+        const spriteH = rows * pixelSize;
+
+        let cx = (alien.startX + alien.driftX * ease) * width;
+        let cy = (alien.startY + alien.driftY * ease) * height;
+        cy += Math.sin(now * 0.005 + alien.phaseOffset) * (4 + ease * 10);
+
+        return { t, ease, pixelSize, sprite, rows, cols, spriteW, spriteH, cx, cy };
       }
 
       // 時間差3体同時・永久ループ
       const aliens = [0.0, 0.33, 0.66].map((offset, i) => {
-        const a = { id: i, progress: offset };
+        const a = { id: i, progress: offset, approachPlayed: false };
         randomizeAlien(a);
         return a;
       });
@@ -389,7 +570,81 @@
       }
       updateDots();
 
-      // カメラ起動（背面優先 → ダメなら通常カメラ）
+      // ドットが飛び散る爆発エフェクト生成
+      function spawnExplosion(alien, now) {
+        const m = getAlienMetrics(alien, now);
+        const startX = m.cx - m.spriteW / 2;
+        const startY = m.cy - m.spriteH / 2;
+        const pSize = Math.max(4, Math.min(14, m.pixelSize * 0.95));
+
+        for (let r = 0; r < m.rows; r++) {
+          const line = m.sprite[r];
+          for (let c = 0; c < m.cols; c++) {
+            if (line[c] === '1') {
+              // 軽快に動くよう多すぎる場合は少し間引く
+              if (Math.random() > 0.72) continue;
+              const px = startX + c * m.pixelSize + m.pixelSize / 2;
+              const py = startY + r * m.pixelSize + m.pixelSize / 2;
+              const angle = Math.atan2(py - m.cy, px - m.cx) + (Math.random() - 0.5) * 0.8;
+              const speed = 130 + Math.random() * 340 + m.ease * 180;
+              particles.push({
+                x: px,
+                y: py,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed - 60,
+                size: pSize * (0.7 + Math.random() * 0.6),
+                color: Math.random() < 0.2 ? '#ffffff' : alien.color,
+                life: 0,
+                maxLife: 0.45 + Math.random() * 0.35
+              });
+            }
+          }
+        }
+
+        popTexts.push({
+          x: m.cx,
+          y: m.cy,
+          color: alien.color,
+          life: 0,
+          maxLife: 0.6,
+          text: '+1'
+        });
+      }
+
+      // タップで撃ち落とす処理
+      alienCanvas.addEventListener('pointerdown', (e) => {
+        if (isPaused) return;
+        unlockAudio();
+
+        const rect = alienCanvas.getBoundingClientRect();
+        const tx = e.clientX - rect.left;
+        const ty = e.clientY - rect.top;
+        const now = performance.now();
+
+        // 手前にいる異星人から順に当たり判定
+        const sortedFront = [...aliens].sort((a, b) => b.progress - a.progress);
+        for (const alien of sortedFront) {
+          const m = getAlienMetrics(alien, now);
+          const hitRadius = Math.max(36, Math.max(m.spriteW, m.spriteH) * 0.68);
+          const dist = Math.hypot(tx - m.cx, ty - m.cy);
+
+          if (dist <= hitRadius) {
+            spawnExplosion(alien, now);
+            playHitSound();
+
+            score++;
+            scoreBadge.textContent = `HIT ${score}`;
+
+            // 即座に別の場所から再出現
+            alien.progress = 0;
+            randomizeAlien(alien);
+            updateDots();
+            break;
+          }
+        }
+      });
+
+      // カメラ起動（背面優先 → 通常カメラ）
       async function initCamera() {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           enableDemoMode('HTTPS必須');
@@ -436,7 +691,6 @@
         modeText.textContent = reason ? `DEMO (${reason})` : 'DEMO';
       }
 
-      // デモモード背景（奥へ流れるサイバーグリッド）
       function drawDemoGrid(dt) {
         demoCtx.fillStyle = '#030811';
         demoCtx.fillRect(0, 0, width, height);
@@ -471,33 +725,20 @@
         demoCtx.stroke();
       }
 
-      // 異星人描画
       function drawAlien(targetCtx, alien, now) {
-        const t = alien.progress;
-        const ease = Math.pow(t, 2.2);
-        const minDim = Math.min(width, height);
-        const baseScale = 0.06 + ease * 1.15;
-        const pixelSize = Math.max(1, (minDim * 0.032) * baseScale * sizeMultiplier);
+        const m = getAlienMetrics(alien, now);
+        let cx = m.cx;
+        let cy = m.cy;
 
-        const sprite = SPRITES[alien.spriteIndex][Math.floor(now / 260 + alien.id) % 2];
-        const rows = sprite.length;
-        const cols = sprite[0].length;
-        const spriteW = cols * pixelSize;
-        const spriteH = rows * pixelSize;
-
-        let cx = (alien.startX + alien.driftX * ease) * width;
-        let cy = (alien.startY + alien.driftY * ease) * height;
-        cy += Math.sin(now * 0.005 + alien.phaseOffset) * (4 + ease * 10);
-
-        if (t > 0.8) {
-          const shake = ((t - 0.8) / 0.2) * 10;
+        if (m.t > 0.8) {
+          const shake = ((m.t - 0.8) / 0.2) * 10;
           cx += (Math.random() - 0.5) * shake;
           cy += (Math.random() - 0.5) * shake;
         }
 
-        if (t < 0.28) {
-          const ringAlpha = 1 - t / 0.28;
-          const ringR = 12 + (t / 0.28) * 34;
+        if (m.t < 0.28) {
+          const ringAlpha = 1 - m.t / 0.28;
+          const ringR = 12 + (m.t / 0.28) * 34;
           targetCtx.save();
           targetCtx.strokeStyle = alien.color;
           targetCtx.globalAlpha = ringAlpha * 0.85;
@@ -508,29 +749,29 @@
           targetCtx.restore();
         }
 
-        const startX = cx - spriteW / 2;
-        const startY = cy - spriteH / 2;
-        const alpha = Math.min(1, 0.25 + t * 1.3);
+        const startX = cx - m.spriteW / 2;
+        const startY = cy - m.spriteH / 2;
+        const alpha = Math.min(1, 0.25 + m.t * 1.3);
 
         targetCtx.save();
         targetCtx.globalAlpha = alpha;
         targetCtx.fillStyle = alien.color;
         targetCtx.shadowColor = alien.color;
-        targetCtx.shadowBlur = 4 + ease * 18;
+        targetCtx.shadowBlur = 4 + m.ease * 18;
 
-        for (let r = 0; r < rows; r++) {
+        for (let r = 0; r < m.rows; r++) {
           let rowShift = 0;
-          if (t > 0.82 && Math.random() < 0.28) {
-            rowShift = (Math.random() - 0.5) * pixelSize * 3.5;
+          if (m.t > 0.82 && Math.random() < 0.28) {
+            rowShift = (Math.random() - 0.5) * m.pixelSize * 3.5;
           }
-          const line = sprite[r];
-          for (let c = 0; c < cols; c++) {
+          const line = m.sprite[r];
+          for (let c = 0; c < m.cols; c++) {
             if (line[c] === '1') {
               targetCtx.fillRect(
-                startX + c * pixelSize + rowShift,
-                startY + r * pixelSize,
-                pixelSize + 0.5,
-                pixelSize + 0.5
+                startX + c * m.pixelSize + rowShift,
+                startY + r * m.pixelSize,
+                m.pixelSize + 0.5,
+                m.pixelSize + 0.5
               );
             }
           }
@@ -538,17 +779,71 @@
         targetCtx.restore();
       }
 
+      function updateAndDrawEffects(dtSec) {
+        // ドット破片
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.life += dtSec;
+          if (p.life >= p.maxLife) {
+            particles.splice(i, 1);
+            continue;
+          }
+          p.x += p.vx * dtSec;
+          p.y += p.vy * dtSec;
+          p.vy += 420 * dtSec; // 少し重力
+
+          const alpha = 1 - p.life / p.maxLife;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = p.color;
+          ctx.shadowColor = p.color;
+          ctx.shadowBlur = 8;
+          ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+          ctx.restore();
+        }
+
+        // +1 ポップアップ
+        for (let i = popTexts.length - 1; i >= 0; i--) {
+          const pt = popTexts[i];
+          pt.life += dtSec;
+          if (pt.life >= pt.maxLife) {
+            popTexts.splice(i, 1);
+            continue;
+          }
+          pt.y -= 70 * dtSec;
+          const alpha = 1 - pt.life / pt.maxLife;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = 'bold 28px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#ffffff';
+          ctx.shadowColor = pt.color;
+          ctx.shadowBlur = 12;
+          ctx.fillText(pt.text, pt.x, pt.y);
+          ctx.restore();
+        }
+      }
+
       function loop(now) {
-        const dt = now - lastTime;
+        const dt = Math.min(100, now - lastTime);
+        const dtSec = dt / 1000;
         lastTime = now;
 
         if (!isPaused) {
           aliens.forEach((a) => {
             a.progress += dt / durationMs;
+
+            // 接近音（80%到達時に1回だけ鳴らす）
+            if (!a.approachPlayed && a.progress >= 0.80) {
+              a.approachPlayed = true;
+              playApproachSound();
+            }
+
             if (a.progress >= 1.0) {
               a.progress -= 1.0;
               randomizeAlien(a);
               updateDots();
+              playSpawnSound();
             }
           });
         }
@@ -560,11 +855,27 @@
         ctx.clearRect(0, 0, width, height);
         const sorted = [...aliens].sort((a, b) => a.progress - b.progress);
         sorted.forEach((a) => drawAlien(ctx, a, now));
+        updateAndDrawEffects(isPaused ? 0 : dtSec);
 
         requestAnimationFrame(loop);
       }
 
       // UI操作
+      soundBtn.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        if (soundEnabled) {
+          unlockAudio();
+          playSpawnSound();
+          soundBtn.textContent = '音 ON';
+          soundBtn.classList.remove('soundOff');
+          soundBtn.classList.add('soundOn');
+        } else {
+          soundBtn.textContent = '音 OFF';
+          soundBtn.classList.remove('soundOn');
+          soundBtn.classList.add('soundOff');
+        }
+      });
+
       camBtnTop.addEventListener('click', initCamera);
       camBtn.addEventListener('click', initCamera);
 
@@ -582,6 +893,11 @@
       pauseBtn.addEventListener('click', () => {
         isPaused = !isPaused;
         pauseBtn.textContent = isPaused ? '再開' : '一時停止';
+      });
+
+      resetScoreBtn.addEventListener('click', () => {
+        score = 0;
+        scoreBadge.textContent = 'HIT 0';
       });
 
       panelToggle.addEventListener('click', () => {
