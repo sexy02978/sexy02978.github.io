@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Geometric Rainbow Tracer - Seamless Retro Beep</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; cursor: pointer; }
+        canvas { display: block; }
+        #sound-status {
+            position: fixed;
+            top: 15px;
+            right: 20px;
+            color: rgba(255, 255, 255, 0.7);
+            font-family: monospace;
+            font-size: 14px;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 6px 12px;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 4px;
+            pointer-events: none;
+            user-select: none;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <div id="sound-status">CLICK TO START SOUND</div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const statusEl = document.getElementById('sound-status');
+
+        // --- 精密タイマーによるシームレス3秒ループ音源 ---
+        let audioCtx = null;
+        let isSoundPlaying = false;
+        let schedulerTimer = null;
+        let nextLoopStartTime = 0;
+
+        const LOOP_DURATION = 3.0; // 1ループちょうど3.0秒
+        const STEP_TIME = LOOP_DURATION / 16; // 16等分（0.1875秒ごとの均一なリズム）
+
+        // 16ステップの連続レトロフレーズ（途中で途切れない等間隔のアルペジオ）
+        const melodyFreqs = [
+            440, 554, 659, 880,   // 1拍目：ラ・ド#・ミ・ラ
+            659, 554, 440, 554,   // 2拍目：ミ・ド#・ラ・ド#
+            587, 740, 880, 1109,  // 3拍目：レ・ファ#・ラ・ド#
+            880, 740, 659, 554    // 4拍目：ラ・ファ#・ミ・ド#（→次の1拍目「ラ」へ自然につながる）
+        ];
+
+        function scheduleLoop(startTime) {
+            melodyFreqs.forEach((freq, index) => {
+                const noteStart = startTime + index * STEP_TIME;
+                const noteDuration = STEP_TIME * 0.85; // 音の粒立ちを残しつつ隙間を最小限に
+
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(freq, noteStart);
+
+                gain.gain.setValueAtTime(0.001, noteStart);
+                gain.gain.exponentialRampToValueAtTime(0.055, noteStart + 0.01);
+                gain.gain.setValueAtTime(0.055, noteStart + noteDuration - 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, noteStart + noteDuration);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                osc.start(noteStart);
+                osc.stop(noteStart + noteDuration + 0.01);
+            });
+        }
+
+        // ハードウェア時計を監視し、次のループが始まる0.5秒前に正確に予約を入れる
+        function audioScheduler() {
+            if (!isSoundPlaying || !audioCtx) return;
+
+            while (nextLoopStartTime < audioCtx.currentTime + 0.5) {
+                scheduleLoop(nextLoopStartTime);
+                nextLoopStartTime += LOOP_DURATION;
+            }
+        }
+
+        function toggleSound() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+
+            if (!isSoundPlaying) {
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+                isSoundPlaying = true;
+                statusEl.textContent = 'SOUND: ON (CLICK TO MUTE)';
+                statusEl.style.color = '#0f0';
+                statusEl.style.borderColor = '#0f0';
+
+                // 現在のハードウェア時刻を基準に予約スタート
+                nextLoopStartTime = audioCtx.currentTime + 0.05;
+                audioScheduler();
+                schedulerTimer = setInterval(audioScheduler, 100);
+            } else {
+                isSoundPlaying = false;
+                clearInterval(schedulerTimer);
+                statusEl.textContent = 'SOUND: OFF (CLICK TO PLAY)';
+                statusEl.style.color = 'rgba(255, 255, 255, 0.7)';
+                statusEl.style.borderColor = 'rgba(255, 255, 255, 0.3)';
+            }
+        }
+
+        // 画面クリックまたはキー操作で音のON/OFFを切り替え
+        window.addEventListener('click', toggleSound);
+        window.addEventListener('keydown', toggleSound);
+
+        // --- 全体設定 ---
+        const maxHistory = 50;
+        let baseHue = 0;
+        const baseHueSpeed = 0.8;
+        const hueRange = 60;
+
+        // --- 図形クラスの定義 ---
+        class Shape {
+            constructor(type, size, vx, vy, angleSpeed, hueOffset) {
+                this.type = type; // 'line', 'tri', 'sq'
+                this.size = size;
+                this.x = Math.random() * window.innerWidth;
+                this.y = Math.random() * window.innerHeight;
+                this.vx = vx;
+                this.vy = vy;
+                this.angle = 0;
+                this.angleSpeed = angleSpeed;
+                this.hueOffset = hueOffset;
+                this.history = [];
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.angle += this.angleSpeed;
+
+                // 壁での反射と回転反転
+                if (this.x < 0 || this.x > canvas.width) {
+                    this.vx *= -1;
+                    this.angleSpeed *= -1;
+                    this.x = Math.max(0, Math.min(this.x, canvas.width));
+                }
+                if (this.y < 0 || this.y > canvas.height) {
+                    this.vy *= -1;
+                    this.angleSpeed *= -1;
+                    this.y = Math.max(0, Math.min(this.y, canvas.height));
+                }
+
+                // 履歴の保存
+                this.history.push({ x: this.x, y: this.y, angle: this.angle });
+                if (this.history.length > maxHistory) {
+                    this.history.shift();
+                }
+            }
+
+            draw() {
+                this.history.forEach((pos, i) => {
+                    const alpha = (i + 1) / this.history.length;
+                    const hue = (baseHue + this.hueOffset - (1 - i / this.history.length) * hueRange + 360) % 360;
+
+                    ctx.beginPath();
+                    ctx.strokeStyle = `hsla(${hue}, 100%, 50%, ${alpha})`;
+                    ctx.lineWidth = 3;
+
+                    if (this.type === 'line') {
+                        // 棒
+                        const sX = pos.x - Math.cos(pos.angle) * (this.size / 2);
+                        const sY = pos.y - Math.sin(pos.angle) * (this.size / 2);
+                        const eX = pos.x + Math.cos(pos.angle) * (this.size / 2);
+                        const eY = pos.y + Math.sin(pos.angle) * (this.size / 2);
+                        ctx.moveTo(sX, sY);
+                        ctx.lineTo(eX, eY);
+                    } else if (this.type === 'tri') {
+                        // 正三角形
+                        const r = this.size / Math.sqrt(3);
+                        for (let j = 0; j < 3; j++) {
+                            const a = pos.angle + (j * 2 * Math.PI / 3);
+                            const px = pos.x + r * Math.cos(a);
+                            const py = pos.y + r * Math.sin(a);
+                            if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                        }
+                        ctx.closePath();
+                    } else if (this.type === 'sq') {
+                        // 正方形
+                        const r = (this.size / 2) * Math.sqrt(2);
+                        for (let j = 0; j < 4; j++) {
+                            const a = pos.angle + (j * Math.PI / 2) + Math.PI / 4;
+                            const px = pos.x + r * Math.cos(a);
+                            const py = pos.y + r * Math.sin(a);
+                            if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                        }
+                        ctx.closePath();
+                    }
+                    ctx.stroke();
+                });
+            }
+        }
+
+        // --- 図形のインスタンス作成 ---
+        const shapes = [
+            new Shape('line', 500, 12, 9, 0.15, 0),    // 棒 (基準色)
+            new Shape('tri', 450, 10, 13, 0.11, 180), // 三角 (反対色)
+            new Shape('sq', 400, 14, 7, 0.08, 90)     // 正方形 (中間色)
+        ];
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function animate() {
+            ctx.fillStyle = 'black';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            baseHue = (baseHue + baseHueSpeed) % 360;
+
+            shapes.forEach(shape => {
+                shape.update();
+                shape.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
