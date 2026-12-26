@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AR Alien Approach</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #02060c;
+      color: #e6f7ff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #video {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      background: #02060c;
+    }
+
+    #demoCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 10;
+      display: none;
+    }
+
+    #alienCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #hud {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(5, 12, 22, 0.76);
+      border: 1px solid rgba(0, 255, 200, 0.4);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    #modeText {
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #00ffc8;
+    }
+
+    #camBtnTop {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 35;
+      background: rgba(0, 255, 200, 0.2);
+      color: #e6ffff;
+      border: 1px solid #00ffc8;
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    #camBtnTop.live {
+      display: none;
+    }
+
+    #panelToggle {
+      position: fixed;
+      bottom: 14px;
+      right: 14px;
+      z-index: 40;
+      background: rgba(5, 12, 22, 0.8);
+      color: #00ffc8;
+      border: 1px solid rgba(0, 255, 200, 0.5);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    #controls {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      z-index: 35;
+      max-width: 520px;
+      margin: 0 auto;
+      background: rgba(5, 12, 22, 0.82);
+      border: 1px solid rgba(0, 255, 200, 0.35);
+      border-radius: 14px;
+      padding: 12px 14px 52px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+
+    #controls.hidden {
+      transform: translateY(120%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }
+
+    .row:last-child { margin-bottom: 0; }
+
+    .row label {
+      min-width: 72px;
+      color: #9ed8ff;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      accent-color: #00ffc8;
+    }
+
+    .btns {
+      display: flex;
+      gap: 8px;
+    }
+
+    button.action {
+      flex: 1;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(0, 255, 200, 0.5);
+      background: rgba(0, 255, 200, 0.12);
+      color: #e6ffff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button.action:active {
+      background: rgba(0, 255, 200, 0.28);
+    }
+
+    button.capture {
+      border-color: rgba(255, 90, 200, 0.65);
+      background: rgba(255, 90, 200, 0.18);
+    }
+  </style>
+</head>
+<body>
+  <video id="video" autoplay muted playsinline webkit-playsinline></video>
+  <canvas id="demoCanvas"></canvas>
+  <canvas id="alienCanvas"></canvas>
+
+  <button id="camBtnTop">カメラ起動</button>
+
+  <div id="hud">
+    <span id="modeText">INIT</span>
+    <span class="dot" id="dot0"></span>
+    <span class="dot" id="dot1"></span>
+    <span class="dot" id="dot2"></span>
+  </div>
+
+  <div id="controls">
+    <div class="row">
+      <label for="sizeSlider">サイズ <span id="sizeVal">1.0</span>x</label>
+      <input id="sizeSlider" type="range" min="0.5" max="1.8" step="0.1" value="1.0" />
+    </div>
+    <div class="row">
+      <label for="speedSlider">速度 <span id="speedVal">5.0</span>秒</label>
+      <input id="speedSlider" type="range" min="2.5" max="8.0" step="0.5" value="5.0" />
+    </div>
+    <div class="btns">
+      <button class="action" id="camBtn">カメラ再試行</button>
+      <button class="action" id="pauseBtn">一時停止</button>
+      <button class="action capture" id="captureBtn">撮影保存</button>
+    </div>
+  </div>
+
+  <button id="panelToggle">隠す</button>
+
+  <script>
+    (() => {
+      const video = document.getElementById('video');
+      const demoCanvas = document.getElementById('demoCanvas');
+      const demoCtx = demoCanvas.getContext('2d');
+      const alienCanvas = document.getElementById('alienCanvas');
+      const ctx = alienCanvas.getContext('2d');
+
+      const modeText = document.getElementById('modeText');
+      const camBtnTop = document.getElementById('camBtnTop');
+      const camBtn = document.getElementById('camBtn');
+      const dots = [
+        document.getElementById('dot0'),
+        document.getElementById('dot1'),
+        document.getElementById('dot2')
+      ];
+      const sizeSlider = document.getElementById('sizeSlider');
+      const speedSlider = document.getElementById('speedSlider');
+      const sizeVal = document.getElementById('sizeVal');
+      const speedVal = document.getElementById('speedVal');
+      const pauseBtn = document.getElementById('pauseBtn');
+      const captureBtn = document.getElementById('captureBtn');
+      const controls = document.getElementById('controls');
+      const panelToggle = document.getElementById('panelToggle');
+
+      // オリジナルドット絵異星人 3種 × 2フレーム
+      const SPRITES = [
+        // 0: CYCLOPS (単眼)
+        [
+          [
+            "000111111000",
+            "001111111100",
+            "011100001110",
+            "111011110111",
+            "111010010111",
+            "111011110111",
+            "111100001111",
+            "011111111110",
+            "001010010100",
+            "010001100010"
+          ],
+          [
+            "000111111000",
+            "001111111100",
+            "011100001110",
+            "111011110111",
+            "111010010111",
+            "111011110111",
+            "111100001111",
+            "011111111110",
+            "010100001010",
+            "100010010001"
+          ]
+        ],
+        // 1: TRIEYE (三つ目)
+        [
+          [
+            "001000000100",
+            "011111111110",
+            "110110110111",
+            "111111111111",
+            "110011110011",
+            "011100001110",
+            "001111111100",
+            "010101101010",
+            "100010010001",
+            "000000000000"
+          ],
+          [
+            "010000000010",
+            "011111111110",
+            "110110110111",
+            "111111111111",
+            "110011110011",
+            "011100001110",
+            "001111111100",
+            "001011110100",
+            "010000000010",
+            "000000000000"
+          ]
+        ],
+        // 2: CROWN (トサカ型)
+        [
+          [
+            "001001100100",
+            "011101101110",
+            "001111111100",
+            "011011110110",
+            "111111111111",
+            "101110011101",
+            "101111111101",
+            "001010010100",
+            "010000000010",
+            "000000000000"
+          ],
+          [
+            "001001100100",
+            "011101101110",
+            "001111111100",
+            "011011110110",
+            "111111111111",
+            "101110011101",
+            "001111111100",
+            "010100001010",
+            "001001100100",
+            "000000000000"
+          ]
+        ]
+      ];
+
+      // 6色ネオンパレット
+      const COLORS = [
+        '#00ffc8',
+        '#ff4fd8',
+        '#ffe600',
+        '#4db8ff',
+        '#ff6a00',
+        '#8cff3f'
+      ];
+
+      let width = window.innerWidth;
+      let height = window.innerHeight;
+      let isDemoMode = false;
+      let isPaused = false;
+      let currentStream = null;
+      let sizeMultiplier = parseFloat(sizeSlider.value);
+      let durationMs = parseFloat(speedSlider.value) * 1000;
+      let lastTime = performance.now();
+      let gridOffset = 0;
+
+      function resize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        demoCanvas.width = width;
+        demoCanvas.height = height;
+        alienCanvas.width = width;
+        alienCanvas.height = height;
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      function randomItem(arr) {
+        return arr[Math.floor(Math.random() * arr.length)];
+      }
+
+      // 出現位置と軌道（画面内のさまざまな場所から発生し、少し広がる）
+      function randomizeAlien(alien) {
+        alien.spriteIndex = Math.floor(Math.random() * SPRITES.length);
+        alien.color = randomItem(COLORS);
+
+        alien.startX = 0.15 + Math.random() * 0.70;
+        alien.startY = 0.15 + Math.random() * 0.65;
+
+        const dx = alien.startX - 0.5;
+        const dy = alien.startY - 0.5;
+        alien.driftX = dx * (0.25 + Math.random() * 0.35) + (Math.random() - 0.5) * 0.12;
+        alien.driftY = dy * (0.20 + Math.random() * 0.30) + (Math.random() - 0.5) * 0.10;
+        alien.phaseOffset = Math.random() * Math.PI * 2;
+      }
+
+      // 時間差3体同時・永久ループ
+      const aliens = [0.0, 0.33, 0.66].map((offset, i) => {
+        const a = { id: i, progress: offset };
+        randomizeAlien(a);
+        return a;
+      });
+
+      function updateDots() {
+        aliens.forEach((a, i) => {
+          dots[i].style.background = a.color;
+          dots[i].style.boxShadow = `0 0 8px ${a.color}`;
+        });
+      }
+      updateDots();
+
+      // カメラ起動（背面優先 → ダメなら通常カメラ）
+      async function initCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          enableDemoMode('HTTPS必須');
+          return;
+        }
+
+        if (currentStream) {
+          currentStream.getTracks().forEach((t) => t.stop());
+          currentStream = null;
+        }
+
+        const constraintsList = [
+          { video: { facingMode: { exact: 'environment' } }, audio: false },
+          { video: { facingMode: 'environment' }, audio: false },
+          { video: true, audio: false }
+        ];
+
+        for (const constraints of constraintsList) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            currentStream = stream;
+            video.srcObject = stream;
+            video.setAttribute('playsinline', '');
+            video.setAttribute('webkit-playsinline', '');
+            video.muted = true;
+            await video.play();
+            isDemoMode = false;
+            demoCanvas.style.display = 'none';
+            camBtnTop.classList.add('live');
+            modeText.textContent = 'LIVE AR';
+            return;
+          } catch (err) {
+            // 次の条件で再試行
+          }
+        }
+
+        enableDemoMode('許可待ち');
+      }
+
+      function enableDemoMode(reason) {
+        isDemoMode = true;
+        demoCanvas.style.display = 'block';
+        camBtnTop.classList.remove('live');
+        modeText.textContent = reason ? `DEMO (${reason})` : 'DEMO';
+      }
+
+      // デモモード背景（奥へ流れるサイバーグリッド）
+      function drawDemoGrid(dt) {
+        demoCtx.fillStyle = '#030811';
+        demoCtx.fillRect(0, 0, width, height);
+
+        const horizonY = height * 0.42;
+        const centerX = width * 0.5;
+        gridOffset = (gridOffset + dt * 0.0012) % 1;
+
+        demoCtx.strokeStyle = 'rgba(0, 255, 200, 0.25)';
+        demoCtx.lineWidth = 1;
+
+        for (let i = 0; i < 14; i++) {
+          const p = (i + gridOffset) / 14;
+          const y = horizonY + Math.pow(p, 2.2) * (height - horizonY);
+          demoCtx.beginPath();
+          demoCtx.moveTo(0, y);
+          demoCtx.lineTo(width, y);
+          demoCtx.stroke();
+        }
+
+        for (let i = -8; i <= 8; i++) {
+          demoCtx.beginPath();
+          demoCtx.moveTo(centerX + i * 18, horizonY);
+          demoCtx.lineTo(centerX + i * width * 0.24, height);
+          demoCtx.stroke();
+        }
+
+        demoCtx.strokeStyle = 'rgba(0, 255, 200, 0.55)';
+        demoCtx.beginPath();
+        demoCtx.moveTo(0, horizonY);
+        demoCtx.lineTo(width, horizonY);
+        demoCtx.stroke();
+      }
+
+      // 異星人描画
+      function drawAlien(targetCtx, alien, now) {
+        const t = alien.progress;
+        const ease = Math.pow(t, 2.2);
+        const minDim = Math.min(width, height);
+        const baseScale = 0.06 + ease * 1.15;
+        const pixelSize = Math.max(1, (minDim * 0.032) * baseScale * sizeMultiplier);
+
+        const sprite = SPRITES[alien.spriteIndex][Math.floor(now / 260 + alien.id) % 2];
+        const rows = sprite.length;
+        const cols = sprite[0].length;
+        const spriteW = cols * pixelSize;
+        const spriteH = rows * pixelSize;
+
+        let cx = (alien.startX + alien.driftX * ease) * width;
+        let cy = (alien.startY + alien.driftY * ease) * height;
+        cy += Math.sin(now * 0.005 + alien.phaseOffset) * (4 + ease * 10);
+
+        if (t > 0.8) {
+          const shake = ((t - 0.8) / 0.2) * 10;
+          cx += (Math.random() - 0.5) * shake;
+          cy += (Math.random() - 0.5) * shake;
+        }
+
+        if (t < 0.28) {
+          const ringAlpha = 1 - t / 0.28;
+          const ringR = 12 + (t / 0.28) * 34;
+          targetCtx.save();
+          targetCtx.strokeStyle = alien.color;
+          targetCtx.globalAlpha = ringAlpha * 0.85;
+          targetCtx.lineWidth = 2;
+          targetCtx.beginPath();
+          targetCtx.arc(cx, cy, ringR, 0, Math.PI * 2);
+          targetCtx.stroke();
+          targetCtx.restore();
+        }
+
+        const startX = cx - spriteW / 2;
+        const startY = cy - spriteH / 2;
+        const alpha = Math.min(1, 0.25 + t * 1.3);
+
+        targetCtx.save();
+        targetCtx.globalAlpha = alpha;
+        targetCtx.fillStyle = alien.color;
+        targetCtx.shadowColor = alien.color;
+        targetCtx.shadowBlur = 4 + ease * 18;
+
+        for (let r = 0; r < rows; r++) {
+          let rowShift = 0;
+          if (t > 0.82 && Math.random() < 0.28) {
+            rowShift = (Math.random() - 0.5) * pixelSize * 3.5;
+          }
+          const line = sprite[r];
+          for (let c = 0; c < cols; c++) {
+            if (line[c] === '1') {
+              targetCtx.fillRect(
+                startX + c * pixelSize + rowShift,
+                startY + r * pixelSize,
+                pixelSize + 0.5,
+                pixelSize + 0.5
+              );
+            }
+          }
+        }
+        targetCtx.restore();
+      }
+
+      function loop(now) {
+        const dt = now - lastTime;
+        lastTime = now;
+
+        if (!isPaused) {
+          aliens.forEach((a) => {
+            a.progress += dt / durationMs;
+            if (a.progress >= 1.0) {
+              a.progress -= 1.0;
+              randomizeAlien(a);
+              updateDots();
+            }
+          });
+        }
+
+        if (isDemoMode) {
+          drawDemoGrid(isPaused ? 0 : dt);
+        }
+
+        ctx.clearRect(0, 0, width, height);
+        const sorted = [...aliens].sort((a, b) => a.progress - b.progress);
+        sorted.forEach((a) => drawAlien(ctx, a, now));
+
+        requestAnimationFrame(loop);
+      }
+
+      // UI操作
+      camBtnTop.addEventListener('click', initCamera);
+      camBtn.addEventListener('click', initCamera);
+
+      sizeSlider.addEventListener('input', () => {
+        sizeMultiplier = parseFloat(sizeSlider.value);
+        sizeVal.textContent = sizeMultiplier.toFixed(1);
+      });
+
+      speedSlider.addEventListener('input', () => {
+        const sec = parseFloat(speedSlider.value);
+        durationMs = sec * 1000;
+        speedVal.textContent = sec.toFixed(1);
+      });
+
+      pauseBtn.addEventListener('click', () => {
+        isPaused = !isPaused;
+        pauseBtn.textContent = isPaused ? '再開' : '一時停止';
+      });
+
+      panelToggle.addEventListener('click', () => {
+        const hidden = controls.classList.toggle('hidden');
+        panelToggle.textContent = hidden ? '操作' : '隠す';
+      });
+
+      // UI抜きのPNG撮影保存
+      captureBtn.addEventListener('click', () => {
+        const out = document.createElement('canvas');
+        out.width = width;
+        out.height = height;
+        const octx = out.getContext('2d');
+
+        if (isDemoMode) {
+          octx.drawImage(demoCanvas, 0, 0, width, height);
+        } else if (video.readyState >= 2) {
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          const vRatio = vw / vh;
+          const cRatio = width / height;
+          let sx = 0, sy = 0, sw = vw, sh = vh;
+          if (vRatio > cRatio) {
+            sw = vh * cRatio;
+            sx = (vw - sw) / 2;
+          } else {
+            sh = vw / cRatio;
+            sy = (vh - sh) / 2;
+          }
+          octx.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
+        } else {
+          octx.fillStyle = '#02060c';
+          octx.fillRect(0, 0, width, height);
+        }
+
+        octx.drawImage(alienCanvas, 0, 0, width, height);
+
+        const link = document.createElement('a');
+        link.download = `ar-alien-${Date.now()}.png`;
+        link.href = out.toDataURL('image/png');
+        link.click();
+      });
+
+      requestAnimationFrame(loop);
+      initCamera();
+    })();
+  </script>
+</body>
+</html>
