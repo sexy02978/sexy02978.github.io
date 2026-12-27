@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>AR / MR Alien Approach (WebXR)</title>
+  <title>AR / MR Alien Approach (WebXR + DOM Overlay)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -44,14 +44,22 @@
       background: transparent;
     }
 
+    /* dom-overlay 用のルート要素（背景タップは透過させ、ボタンだけ反応） */
+    #uiOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      pointer-events: none;
+    }
+
     #topLeftBar {
       position: fixed;
       top: 12px;
       left: 12px;
-      z-index: 30;
       display: flex;
       gap: 8px;
       align-items: center;
+      pointer-events: auto;
     }
 
     .pillBtn {
@@ -66,6 +74,7 @@
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
       white-space: nowrap;
+      pointer-events: auto;
     }
 
     .pillBtn.on {
@@ -95,7 +104,6 @@
       position: fixed;
       top: 12px;
       right: 12px;
-      z-index: 30;
       display: flex;
       align-items: center;
       gap: 8px;
@@ -107,6 +115,7 @@
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
       max-width: 55vw;
+      pointer-events: auto;
     }
 
     #scoreBadge {
@@ -131,10 +140,10 @@
       left: 50%;
       bottom: 18px;
       transform: translateX(-50%);
-      z-index: 30;
       display: flex;
       gap: 10px;
       align-items: center;
+      pointer-events: auto;
     }
 
     #xrBtn {
@@ -149,6 +158,7 @@
       cursor: pointer;
       box-shadow: 0 0 18px rgba(0, 255, 200, 0.45);
       white-space: nowrap;
+      pointer-events: auto;
     }
 
     #xrBtn:disabled {
@@ -174,22 +184,26 @@
   <video id="video" autoplay muted playsinline webkit-playsinline></video>
   <canvas id="demoCanvas"></canvas>
   <div id="threeContainer"></div>
-  <div id="flash"></div>
 
-  <div id="topLeftBar">
-    <button id="soundBtn" class="pillBtn on">音 ON</button>
-    <button id="camBtn" class="pillBtn">カメラ起動</button>
-  </div>
+  <!-- dom-overlay でMR中も表示するUIルート -->
+  <div id="uiOverlay">
+    <div id="topLeftBar">
+      <button id="soundBtn" class="pillBtn on">音 ON</button>
+      <button id="camBtn" class="pillBtn">カメラ起動</button>
+    </div>
 
-  <div id="hud">
-    <span id="scoreBadge">HIT 0</span>
-    <span id="modeText">INIT</span>
-  </div>
+    <div id="hud">
+      <span id="scoreBadge">HIT 0</span>
+      <span id="modeText">INIT</span>
+    </div>
 
-  <div id="bottomBar">
-    <button id="shotBtn" class="pillBtn capture">撮影</button>
-    <button id="xrBtn" disabled>MR 非対応</button>
-    <button id="resetBtn" class="pillBtn">0点</button>
+    <div id="bottomBar">
+      <button id="shotBtn" class="pillBtn capture">撮影</button>
+      <button id="xrBtn" disabled>MR 非対応</button>
+      <button id="resetBtn" class="pillBtn">0点</button>
+    </div>
+
+    <div id="flash"></div>
   </div>
 
   <script type="module">
@@ -200,6 +214,7 @@
     const demoCanvas = document.getElementById('demoCanvas');
     const demoCtx = demoCanvas.getContext('2d');
     const container = document.getElementById('threeContainer');
+    const uiOverlay = document.getElementById('uiOverlay');
     const flash = document.getElementById('flash');
     const soundBtn = document.getElementById('soundBtn');
     const camBtn = document.getElementById('camBtn');
@@ -208,6 +223,13 @@
     const modeText = document.getElementById('modeText');
     const xrBtn = document.getElementById('xrBtn');
     const resetBtn = document.getElementById('resetBtn');
+
+    // UIボタンをタップしたときに裏側のWebXR射撃イベントを発火させない
+    ['topLeftBar', 'hud', 'bottomBar'].forEach((id) => {
+      const el = document.getElementById(id);
+      el.addEventListener('beforexrselect', (e) => e.preventDefault());
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    });
 
     // --- オリジナルドット絵異星人 3種 ---
     const SPRITES = [
@@ -549,7 +571,7 @@
       tryHitWithRaycaster(pointerRaycaster);
     });
 
-    // --- Meta Quest コントローラー（レーザー＋トリガー） ---
+    // --- Meta Quest / WebXR コントローラー（レーザー＋トリガー） ---
     const tempMatrix = new THREE.Matrix4();
     const xrRaycaster = new THREE.Raycaster();
 
@@ -584,7 +606,7 @@
     setupController(0);
     setupController(1);
 
-    // --- WebXR（パススルーMR）サポートチェック＆開始ボタン ---
+    // --- WebXR（パススルーMR + dom-overlay） ---
     let currentSession = null;
 
     async function checkXRSupport() {
@@ -616,7 +638,8 @@
       }
       try {
         const session = await navigator.xr.requestSession('immersive-ar', {
-          optionalFeatures: ['local-floor']
+          optionalFeatures: ['local-floor', 'dom-overlay'],
+          domOverlay: { root: uiOverlay }
         });
         currentSession = session;
         isXRActive = true;
@@ -627,7 +650,8 @@
         renderer.setClearColor(0x000000, 0);
         renderer.setClearAlpha(0);
 
-        modeText.textContent = 'QUEST MR';
+        const overlayType = session.domOverlayState ? session.domOverlayState.type : '';
+        modeText.textContent = overlayType ? `MR (${overlayType})` : 'QUEST MR';
         xrBtn.textContent = 'EXIT MR';
 
         session.addEventListener('end', () => {
@@ -730,37 +754,35 @@
       out.height = h;
       const octx = out.getContext('2d');
 
-      // 背景を描画（デモ背景 または カメラ映像）
-      if (isDemoMode) {
-        octx.drawImage(demoCanvas, 0, 0, w, h);
-      } else if (video.readyState >= 2 && video.videoWidth > 0) {
-        const vw = video.videoWidth;
-        const vh = video.videoHeight;
-        const vRatio = vw / vh;
-        const cRatio = w / h;
-        let sx = 0, sy = 0, sw = vw, sh = vh;
-        if (vRatio > cRatio) {
-          sw = vh * cRatio;
-          sx = (vw - sw) / 2;
+      if (!isXRActive) {
+        if (isDemoMode) {
+          octx.drawImage(demoCanvas, 0, 0, w, h);
+        } else if (video.readyState >= 2 && video.videoWidth > 0) {
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          const vRatio = vw / vh;
+          const cRatio = w / h;
+          let sx = 0, sy = 0, sw = vw, sh = vh;
+          if (vRatio > cRatio) {
+            sw = vh * cRatio;
+            sx = (vw - sw) / 2;
+          } else {
+            sh = vw / cRatio;
+            sy = (vh - sh) / 2;
+          }
+          octx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
         } else {
-          sh = vw / cRatio;
-          sy = (vh - sh) / 2;
+          octx.fillStyle = '#02060c';
+          octx.fillRect(0, 0, w, h);
         }
-        octx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
-      } else {
-        octx.fillStyle = '#02060c';
-        octx.fillRect(0, 0, w, h);
       }
 
-      // Three.js の3D異星人・爆発エフェクトを重ねて描画
       renderer.render(scene, camera);
       octx.drawImage(renderer.domElement, 0, 0, w, h);
 
-      // フラッシュ演出
       flash.style.opacity = '0.8';
       setTimeout(() => { flash.style.opacity = '0'; }, 90);
 
-      // PNGダウンロード
       const link = document.createElement('a');
       link.download = `ar-alien-${Date.now()}.png`;
       link.href = out.toDataURL('image/png');
