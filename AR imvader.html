@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>AR / MR Alien Approach (WebXR + DOM Overlay)</title>
+  <title>AR / MR Alien Approach (Meta Quest Priority)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -44,7 +44,6 @@
       background: transparent;
     }
 
-    /* dom-overlay 用のルート要素（背景タップは透過させ、ボタンだけ反応） */
     #uiOverlay {
       position: fixed;
       inset: 0;
@@ -86,16 +85,6 @@
     .pillBtn.off {
       border-color: rgba(255, 255, 255, 0.35);
       color: #9aa7b2;
-    }
-
-    .pillBtn.capture {
-      background: rgba(255, 90, 200, 0.22);
-      border-color: #ff5ac8;
-      color: #ffe6f7;
-    }
-
-    .pillBtn.capture:active {
-      background: rgba(255, 90, 200, 0.42);
     }
 
     #camBtn.live { display: none; }
@@ -151,7 +140,7 @@
       color: #021018;
       border: none;
       border-radius: 999px;
-      padding: 12px 22px;
+      padding: 12px 24px;
       font-size: 14px;
       font-weight: 800;
       letter-spacing: 0.05em;
@@ -168,16 +157,6 @@
       box-shadow: none;
       cursor: default;
     }
-
-    #flash {
-      position: fixed;
-      inset: 0;
-      background: #ffffff;
-      opacity: 0;
-      pointer-events: none;
-      z-index: 50;
-      transition: opacity 0.18s ease-out;
-    }
   </style>
 </head>
 <body>
@@ -185,7 +164,6 @@
   <canvas id="demoCanvas"></canvas>
   <div id="threeContainer"></div>
 
-  <!-- dom-overlay でMR中も表示するUIルート -->
   <div id="uiOverlay">
     <div id="topLeftBar">
       <button id="soundBtn" class="pillBtn on">音 ON</button>
@@ -198,12 +176,9 @@
     </div>
 
     <div id="bottomBar">
-      <button id="shotBtn" class="pillBtn capture">撮影</button>
       <button id="xrBtn" disabled>MR 非対応</button>
       <button id="resetBtn" class="pillBtn">0点</button>
     </div>
-
-    <div id="flash"></div>
   </div>
 
   <script type="module">
@@ -215,16 +190,14 @@
     const demoCtx = demoCanvas.getContext('2d');
     const container = document.getElementById('threeContainer');
     const uiOverlay = document.getElementById('uiOverlay');
-    const flash = document.getElementById('flash');
     const soundBtn = document.getElementById('soundBtn');
     const camBtn = document.getElementById('camBtn');
-    const shotBtn = document.getElementById('shotBtn');
     const scoreBadge = document.getElementById('scoreBadge');
     const modeText = document.getElementById('modeText');
     const xrBtn = document.getElementById('xrBtn');
     const resetBtn = document.getElementById('resetBtn');
 
-    // UIボタンをタップしたときに裏側のWebXR射撃イベントを発火させない
+    // UI操作時の誤射防止
     ['topLeftBar', 'hud', 'bottomBar'].forEach((id) => {
       const el = document.getElementById(id);
       el.addEventListener('beforexrselect', (e) => e.preventDefault());
@@ -283,7 +256,7 @@
       0x8cff3f
     ];
 
-    // --- サウンド（iOS / Quest 両対応） ---
+    // --- サウンド（Quest / iOS 両対応） ---
     let soundEnabled = true;
     let audioCtx = null;
 
@@ -397,15 +370,14 @@
       noise.start(now);
     }
 
-    // --- Three.js シーン設定（背景透過＋スクショ対応） ---
+    // --- Three.js シーン設定（Meta Quest最適化・背景透過） ---
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 50);
     camera.position.set(0, 1.5, 0);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true
+      alpha: true
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -535,7 +507,7 @@
       }
     }
 
-    // ヒット処理（スマホタップ・Questトリガー共通）
+    // ヒット処理（Questトリガー・スマホタップ共通）
     function tryHitWithRaycaster(raycaster) {
       playShotSound();
 
@@ -606,7 +578,7 @@
     setupController(0);
     setupController(1);
 
-    // --- WebXR（パススルーMR + dom-overlay） ---
+    // --- WebXR（Meta Quest パススルーMR優先） ---
     let currentSession = null;
 
     async function checkXRSupport() {
@@ -671,7 +643,7 @@
       }
     });
 
-    // --- スマホ用背面カメラ初期化（エラー可視化付き） ---
+    // --- スマホ用背面カメラ初期化 ---
     async function initCamera() {
       if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         enableDemoMode('HTTPS必須');
@@ -745,50 +717,6 @@
       }
     }
 
-    // --- スクショ（背景＋3D異星人を合成してPNG保存） ---
-    function captureScreenshot() {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      const out = document.createElement('canvas');
-      out.width = w;
-      out.height = h;
-      const octx = out.getContext('2d');
-
-      if (!isXRActive) {
-        if (isDemoMode) {
-          octx.drawImage(demoCanvas, 0, 0, w, h);
-        } else if (video.readyState >= 2 && video.videoWidth > 0) {
-          const vw = video.videoWidth;
-          const vh = video.videoHeight;
-          const vRatio = vw / vh;
-          const cRatio = w / h;
-          let sx = 0, sy = 0, sw = vw, sh = vh;
-          if (vRatio > cRatio) {
-            sw = vh * cRatio;
-            sx = (vw - sw) / 2;
-          } else {
-            sh = vw / cRatio;
-            sy = (vh - sh) / 2;
-          }
-          octx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
-        } else {
-          octx.fillStyle = '#02060c';
-          octx.fillRect(0, 0, w, h);
-        }
-      }
-
-      renderer.render(scene, camera);
-      octx.drawImage(renderer.domElement, 0, 0, w, h);
-
-      flash.style.opacity = '0.8';
-      setTimeout(() => { flash.style.opacity = '0'; }, 90);
-
-      const link = document.createElement('a');
-      link.download = `ar-alien-${Date.now()}.png`;
-      link.href = out.toDataURL('image/png');
-      link.click();
-    }
-
     // --- UI ---
     soundBtn.addEventListener('click', () => {
       soundEnabled = !soundEnabled;
@@ -804,10 +732,6 @@
     });
 
     camBtn.addEventListener('click', initCamera);
-    shotBtn.addEventListener('click', () => {
-      unlockAudio();
-      captureScreenshot();
-    });
     resetBtn.addEventListener('click', () => {
       score = 0;
       scoreBadge.textContent = 'HIT 0';
