@@ -65,6 +65,7 @@
       cursor: pointer;
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
+      white-space: nowrap;
     }
 
     .pillBtn.on {
@@ -76,6 +77,16 @@
     .pillBtn.off {
       border-color: rgba(255, 255, 255, 0.35);
       color: #9aa7b2;
+    }
+
+    .pillBtn.capture {
+      background: rgba(255, 90, 200, 0.22);
+      border-color: #ff5ac8;
+      color: #ffe6f7;
+    }
+
+    .pillBtn.capture:active {
+      background: rgba(255, 90, 200, 0.42);
     }
 
     #camBtn.live { display: none; }
@@ -147,12 +158,23 @@
       box-shadow: none;
       cursor: default;
     }
+
+    #flash {
+      position: fixed;
+      inset: 0;
+      background: #ffffff;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 50;
+      transition: opacity 0.18s ease-out;
+    }
   </style>
 </head>
 <body>
   <video id="video" autoplay muted playsinline webkit-playsinline></video>
   <canvas id="demoCanvas"></canvas>
   <div id="threeContainer"></div>
+  <div id="flash"></div>
 
   <div id="topLeftBar">
     <button id="soundBtn" class="pillBtn on">音 ON</button>
@@ -165,6 +187,7 @@
   </div>
 
   <div id="bottomBar">
+    <button id="shotBtn" class="pillBtn capture">撮影</button>
     <button id="xrBtn" disabled>MR 非対応</button>
     <button id="resetBtn" class="pillBtn">0点</button>
   </div>
@@ -177,8 +200,10 @@
     const demoCanvas = document.getElementById('demoCanvas');
     const demoCtx = demoCanvas.getContext('2d');
     const container = document.getElementById('threeContainer');
+    const flash = document.getElementById('flash');
     const soundBtn = document.getElementById('soundBtn');
     const camBtn = document.getElementById('camBtn');
+    const shotBtn = document.getElementById('shotBtn');
     const scoreBadge = document.getElementById('scoreBadge');
     const modeText = document.getElementById('modeText');
     const xrBtn = document.getElementById('xrBtn');
@@ -350,12 +375,16 @@
       noise.start(now);
     }
 
-    // --- Three.js シーン設定（背景透過を徹底） ---
+    // --- Three.js シーン設定（背景透過＋スクショ対応） ---
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 50);
     camera.position.set(0, 1.5, 0);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true
+    });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setClearColor(0x000000, 0);
@@ -486,7 +515,6 @@
 
     // ヒット処理（スマホタップ・Questトリガー共通）
     function tryHitWithRaycaster(raycaster) {
-      // 外れても毎回発射音を鳴らす
       playShotSound();
 
       const hitboxes = aliens.map((a) => a.mesh.getObjectByName('hitbox')).filter(Boolean);
@@ -593,7 +621,6 @@
         currentSession = session;
         isXRActive = true;
 
-        // MR中は2Dカメラ・デモ背景を隠してパススルーに任せる
         demoCanvas.style.display = 'none';
         video.style.display = 'none';
         document.body.style.background = 'transparent';
@@ -694,6 +721,52 @@
       }
     }
 
+    // --- スクショ（背景＋3D異星人を合成してPNG保存） ---
+    function captureScreenshot() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      const octx = out.getContext('2d');
+
+      // 背景を描画（デモ背景 または カメラ映像）
+      if (isDemoMode) {
+        octx.drawImage(demoCanvas, 0, 0, w, h);
+      } else if (video.readyState >= 2 && video.videoWidth > 0) {
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const vRatio = vw / vh;
+        const cRatio = w / h;
+        let sx = 0, sy = 0, sw = vw, sh = vh;
+        if (vRatio > cRatio) {
+          sw = vh * cRatio;
+          sx = (vw - sw) / 2;
+        } else {
+          sh = vw / cRatio;
+          sy = (vh - sh) / 2;
+        }
+        octx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+      } else {
+        octx.fillStyle = '#02060c';
+        octx.fillRect(0, 0, w, h);
+      }
+
+      // Three.js の3D異星人・爆発エフェクトを重ねて描画
+      renderer.render(scene, camera);
+      octx.drawImage(renderer.domElement, 0, 0, w, h);
+
+      // フラッシュ演出
+      flash.style.opacity = '0.8';
+      setTimeout(() => { flash.style.opacity = '0'; }, 90);
+
+      // PNGダウンロード
+      const link = document.createElement('a');
+      link.download = `ar-alien-${Date.now()}.png`;
+      link.href = out.toDataURL('image/png');
+      link.click();
+    }
+
     // --- UI ---
     soundBtn.addEventListener('click', () => {
       soundEnabled = !soundEnabled;
@@ -709,6 +782,10 @@
     });
 
     camBtn.addEventListener('click', initCamera);
+    shotBtn.addEventListener('click', () => {
+      unlockAudio();
+      captureScreenshot();
+    });
     resetBtn.addEventListener('click', () => {
       score = 0;
       scoreBadge.textContent = 'HIT 0';
