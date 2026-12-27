@@ -255,6 +255,25 @@
 
     window.addEventListener('pointerdown', unlockAudio, { once: true });
 
+    // 発射音（外れても鳴るレトロなビーム音）
+    function playShotSound() {
+      if (!soundEnabled) return;
+      const ac = ensureAudio();
+      if (!ac || ac.state !== 'running') return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(1100, now);
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.085);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.095);
+    }
+
     function playSpawnSound() {
       if (!soundEnabled) return;
       const ac = ensureAudio();
@@ -459,6 +478,9 @@
 
     // ヒット処理（スマホタップ・Questトリガー共通）
     function tryHitWithRaycaster(raycaster) {
+      // 外れても毎回発射音を鳴らす
+      playShotSound();
+
       const hitboxes = aliens.map((a) => a.mesh.getObjectByName('hitbox')).filter(Boolean);
       const hits = raycaster.intersectObjects(hitboxes, false);
 
