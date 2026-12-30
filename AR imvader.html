@@ -1,822 +1,839 @@
+```html
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>AR / MR Alien Approach (Fixed)</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: #02060c;
-      color: #e6f7ff;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      user-select: none;
-      -webkit-user-select: none;
-    }
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR インベーダー 3秒ラッシュ</title>
+    <style>
+        /* 基本レイアウト（フルスクリーン・スクロール・選択禁止） */
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #070b14;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
 
-    #video {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      z-index: 0;
-      background: #02060c;
-    }
+        /* 背面カメラ映像（z-index: 1） */
+        #cam {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 1;
+            background: transparent;
+            pointer-events: none;
+        }
 
-    #demoCanvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 5;
-      display: none;
-    }
+        /* 描画キャンバス（z-index: 10） */
+        #cv {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            background: transparent;
+            display: block;
+            touch-action: none;
+        }
 
-    #threeContainer {
-      position: fixed;
-      inset: 0;
-      z-index: 10;
-      touch-action: manipulation;
-      background: transparent;
-    }
+        /* 右上のサウンド切替ボタン（z-index: 15） */
+        #muteBtn {
+            position: fixed;
+            top: 14px;
+            right: 14px;
+            z-index: 15;
+            width: 40px;
+            height: 40px;
+            border-radius: 9999px;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            background: rgba(0, 0, 0, 0.45);
+            color: #ffffff;
+            font-size: 18px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            padding: 0;
+            line-height: 1;
+        }
 
-    #uiOverlay {
-      position: fixed;
-      inset: 0;
-      z-index: 30;
-      pointer-events: none;
-    }
+        /* 開始オーバーレイ（z-index: 20） */
+        #overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(7, 11, 20, 0.78);
+            cursor: pointer;
+        }
 
-    #topLeftBar {
-      position: fixed;
-      top: 12px;
-      left: 12px;
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      pointer-events: auto;
-    }
+        /* ネオン風 AR開始ボタン */
+        #startBtn {
+            padding: 18px 48px;
+            font-size: 20px;
+            font-weight: 800;
+            letter-spacing: 0.14em;
+            color: #070b14;
+            background: #39ff14;
+            border: 3px solid #ffffff;
+            border-radius: 9999px;
+            box-shadow: 0 0 24px rgba(57, 255, 20, 0.55), 0 6px 0 #1f8a0b;
+            cursor: pointer;
+            transition: transform 0.08s ease;
+        }
 
-    .pillBtn {
-      background: rgba(5, 12, 22, 0.82);
-      color: #e6ffff;
-      border: 1px solid rgba(0, 255, 200, 0.55);
-      border-radius: 999px;
-      padding: 8px 14px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      white-space: nowrap;
-      pointer-events: auto;
-    }
+        #startBtn:active {
+            transform: translateY(3px) scale(0.97);
+            box-shadow: 0 0 16px rgba(57, 255, 20, 0.5), 0 3px 0 #1f8a0b;
+        }
 
-    .pillBtn.on {
-      background: rgba(0, 255, 200, 0.22);
-      border-color: #00ffc8;
-      color: #00ffc8;
-    }
-
-    .pillBtn.off {
-      border-color: rgba(255, 255, 255, 0.35);
-      color: #9aa7b2;
-    }
-
-    #camBtn.live { display: none; }
-
-    #hud {
-      position: fixed;
-      top: 12px;
-      right: 12px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      background: rgba(5, 12, 22, 0.8);
-      border: 1px solid rgba(0, 255, 200, 0.45);
-      border-radius: 999px;
-      padding: 7px 12px;
-      font-size: 12px;
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      max-width: 58vw;
-      pointer-events: auto;
-    }
-
-    #scoreBadge {
-      font-weight: 800;
-      color: #ffe600;
-      border-right: 1px solid rgba(255, 255, 255, 0.2);
-      padding-right: 8px;
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-
-    #modeText {
-      font-weight: 700;
-      color: #00ffc8;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    #bottomBar {
-      position: fixed;
-      left: 50%;
-      bottom: 18px;
-      transform: translateX(-50%);
-      display: flex;
-      gap: 10px;
-      align-items: center;
-      pointer-events: auto;
-    }
-
-    #xrBtn {
-      background: linear-gradient(135deg, #00ffc8, #00a2ff);
-      color: #021018;
-      border: none;
-      border-radius: 999px;
-      padding: 12px 24px;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.05em;
-      cursor: pointer;
-      box-shadow: 0 0 18px rgba(0, 255, 200, 0.45);
-      white-space: nowrap;
-      pointer-events: auto;
-    }
-
-    #xrBtn:disabled {
-      background: rgba(20, 30, 40, 0.78);
-      color: #7e8d99;
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      box-shadow: none;
-      cursor: default;
-    }
-  </style>
+        /* 画面下部の診断ステータス・エラー表示（z-index: 30） */
+        #statusMsg {
+            position: fixed;
+            bottom: 18px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 30;
+            max-width: calc(100vw - 32px);
+            padding: 8px 14px;
+            border-radius: 9999px;
+            background: rgba(0, 0, 0, 0.76);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            color: #f8fafc;
+            font-size: 12px;
+            line-height: 1.4;
+            text-align: center;
+            pointer-events: none;
+            display: none;
+            white-space: normal;
+            word-break: break-word;
+        }
+    </style>
 </head>
 <body>
-  <video id="video" autoplay muted playsinline webkit-playsinline></video>
-  <canvas id="demoCanvas"></canvas>
-  <div id="threeContainer"></div>
+    <!-- 背面カメラ（透明posterでAndroid WebViewのデフォルト再生アイコンを抑制） -->
+    <video id="cam" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
 
-  <div id="uiOverlay">
-    <div id="topLeftBar">
-      <button id="soundBtn" class="pillBtn on" type="button">音 ON</button>
-      <button id="camBtn" class="pillBtn" type="button">カメラ起動</button>
+    <!-- エイリアン・ミサイル・爆発描画キャンバス -->
+    <canvas id="cv"></canvas>
+
+    <!-- 右上のサウンド切替ボタン -->
+    <button id="muteBtn" type="button" aria-label="サウンド切替">🔊</button>
+
+    <!-- 開始オーバーレイ -->
+    <div id="overlay">
+        <button id="startBtn" type="button">AR開始</button>
     </div>
 
-    <div id="hud">
-      <span id="scoreBadge">HIT 0</span>
-      <span id="modeText">起動中...</span>
-    </div>
-
-    <div id="bottomBar">
-      <button id="xrBtn" type="button" disabled>MR 確認中</button>
-      <button id="resetBtn" class="pillBtn" type="button">0点</button>
-    </div>
-  </div>
-
-  <!-- 1. カメラ・音・UI を外部CDNから完全に独立させて先に起動 -->
-  <script>
-    window.APP = {
-      soundEnabled: true,
-      isDemoMode: false,
-      isXRActive: false,
-      score: 0,
-      audioCtx: null,
-      currentStream: null,
-      gridOffset: 0
-    };
-
-    const video = document.getElementById('video');
-    const demoCanvas = document.getElementById('demoCanvas');
-    const demoCtx = demoCanvas.getContext('2d');
-    const soundBtn = document.getElementById('soundBtn');
-    const camBtn = document.getElementById('camBtn');
-    const scoreBadge = document.getElementById('scoreBadge');
-    const modeText = document.getElementById('modeText');
-    const resetBtn = document.getElementById('resetBtn');
-
-    function setModeText(txt) {
-      modeText.textContent = txt;
-    }
-
-    // UIタップ時の誤射防止
-    ['topLeftBar', 'hud', 'bottomBar'].forEach((id) => {
-      const el = document.getElementById(id);
-      el.addEventListener('beforexrselect', (e) => e.preventDefault());
-      el.addEventListener('pointerdown', (e) => e.stopPropagation());
-    });
-
-    // --- サウンド（iOS / Android / Quest 両対応） ---
-    window.APP.ensureAudio = function () {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      if (!window.APP.audioCtx) window.APP.audioCtx = new AC();
-      if (window.APP.audioCtx.state === 'suspended') {
-        window.APP.audioCtx.resume().catch(() => {});
-      }
-      return window.APP.audioCtx;
-    };
-
-    window.APP.unlockAudio = function () {
-      const ac = window.APP.ensureAudio();
-      if (!ac) return;
-      try {
-        const buf = ac.createBuffer(1, 1, 22050);
-        const src = ac.createBufferSource();
-        src.buffer = buf;
-        src.connect(ac.destination);
-        src.start(0);
-      } catch (e) {}
-    };
-
-    window.addEventListener('pointerdown', window.APP.unlockAudio, { once: true });
-    window.addEventListener('touchstart', window.APP.unlockAudio, { once: true });
-
-    window.APP.playShotSound = function () {
-      if (!window.APP.soundEnabled) return;
-      const ac = window.APP.ensureAudio();
-      if (!ac || ac.state !== 'running') return;
-      const now = ac.currentTime;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(1100, now);
-      osc.frequency.exponentialRampToValueAtTime(220, now + 0.085);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.095);
-    };
-
-    window.APP.playSpawnSound = function () {
-      if (!window.APP.soundEnabled) return;
-      const ac = window.APP.ensureAudio();
-      if (!ac || ac.state !== 'running') return;
-      const now = ac.currentTime;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(980, now + 0.09);
-      gain.gain.setValueAtTime(0.05, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.12);
-    };
-
-    window.APP.playApproachSound = function () {
-      if (!window.APP.soundEnabled) return;
-      const ac = window.APP.ensureAudio();
-      if (!ac || ac.state !== 'running') return;
-      const now = ac.currentTime;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(150, now + 0.14);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.17);
-    };
-
-    window.APP.playHitSound = function () {
-      if (!window.APP.soundEnabled) return;
-      const ac = window.APP.ensureAudio();
-      if (!ac || ac.state !== 'running') return;
-      const now = ac.currentTime;
-
-      const osc = ac.createOscillator();
-      const oscGain = ac.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(700, now);
-      osc.frequency.exponentialRampToValueAtTime(85, now + 0.22);
-      oscGain.gain.setValueAtTime(0.12, now);
-      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.connect(oscGain);
-      oscGain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.25);
-
-      const len = Math.floor(ac.sampleRate * 0.2);
-      const buffer = ac.createBuffer(1, len, ac.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-      const noise = ac.createBufferSource();
-      noise.buffer = buffer;
-      const nGain = ac.createGain();
-      nGain.gain.setValueAtTime(0.15, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-      noise.connect(nGain);
-      nGain.connect(ac.destination);
-      noise.start(now);
-    };
-
-    // --- デモ背景 ---
-    function resizeDemo() {
-      demoCanvas.width = window.innerWidth;
-      demoCanvas.height = window.innerHeight;
-    }
-    window.addEventListener('resize', resizeDemo);
-    resizeDemo();
-
-    window.APP.enableDemoMode = function (reason) {
-      window.APP.isDemoMode = true;
-      if (!window.APP.isXRActive) {
-        demoCanvas.style.display = 'block';
-        setModeText(reason ? 'DEMO (' + reason + ')' : 'DEMO');
-      }
-      camBtn.classList.remove('live');
-    };
-
-    window.APP.drawDemoGrid = function (dt) {
-      const w = demoCanvas.width;
-      const h = demoCanvas.height;
-      demoCtx.fillStyle = '#030811';
-      demoCtx.fillRect(0, 0, w, h);
-
-      const horizonY = h * 0.44;
-      window.APP.gridOffset = (window.APP.gridOffset + dt * 0.35) % 1;
-
-      demoCtx.strokeStyle = 'rgba(0, 255, 200, 0.25)';
-      demoCtx.lineWidth = 1;
-      for (let i = 0; i < 14; i++) {
-        const p = (i + window.APP.gridOffset) / 14;
-        const y = horizonY + Math.pow(p, 2.2) * (h - horizonY);
-        demoCtx.beginPath();
-        demoCtx.moveTo(0, y);
-        demoCtx.lineTo(w, y);
-        demoCtx.stroke();
-      }
-      for (let i = -8; i <= 8; i++) {
-        demoCtx.beginPath();
-        demoCtx.moveTo(w / 2 + i * 18, horizonY);
-        demoCtx.lineTo(w / 2 + i * w * 0.24, h);
-        demoCtx.stroke();
-      }
-    };
-
-    // --- 背面カメラ起動（Three.js を待たずに実行） ---
-    window.APP.initCamera = async function () {
-      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        window.APP.enableDemoMode('HTTPS必須');
-        return;
-      }
-
-      if (window.APP.currentStream) {
-        window.APP.currentStream.getTracks().forEach((t) => t.stop());
-        window.APP.currentStream = null;
-      }
-
-      setModeText('カメラ起動中...');
-      const constraintsList = [
-        { video: { facingMode: { exact: 'environment' } }, audio: false },
-        { video: { facingMode: 'environment' }, audio: false },
-        { video: true, audio: false }
-      ];
-
-      let lastErr = null;
-      for (const constraints of constraintsList) {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia(constraints);
-          window.APP.currentStream = stream;
-          video.srcObject = stream;
-          video.setAttribute('playsinline', '');
-          video.setAttribute('webkit-playsinline', '');
-          video.muted = true;
-          await video.play();
-          window.APP.isDemoMode = false;
-          demoCanvas.style.display = 'none';
-          video.style.display = 'block';
-          camBtn.classList.add('live');
-          if (!window.APP.isXRActive) setModeText('LIVE AR');
-          return;
-        } catch (err) {
-          lastErr = err;
-        }
-      }
-
-      window.APP.enableDemoMode(lastErr ? lastErr.name : '不明なエラー');
-    };
-
-    // UIイベント
-    soundBtn.addEventListener('click', () => {
-      window.APP.soundEnabled = !window.APP.soundEnabled;
-      if (window.APP.soundEnabled) {
-        window.APP.unlockAudio();
-        window.APP.playSpawnSound();
-        soundBtn.textContent = '音 ON';
-        soundBtn.className = 'pillBtn on';
-      } else {
-        soundBtn.textContent = '音 OFF';
-        soundBtn.className = 'pillBtn off';
-      }
-    });
-
-    camBtn.addEventListener('click', () => {
-      window.APP.unlockAudio();
-      window.APP.initCamera();
-    });
-
-    resetBtn.addEventListener('click', () => {
-      window.APP.score = 0;
-      scoreBadge.textContent = 'HIT 0';
-    });
-
-    // 即座にカメラを起動
-    window.APP.initCamera();
-  </script>
-
-  <!-- 2. Three.js + WebXR（失敗してもカメラ側には影響しない） -->
-  <script type="module">
-    const container = document.getElementById('threeContainer');
-    const uiOverlay = document.getElementById('uiOverlay');
-    const video = document.getElementById('video');
-    const demoCanvas = document.getElementById('demoCanvas');
-    const scoreBadge = document.getElementById('scoreBadge');
-    const modeText = document.getElementById('modeText');
-    const xrBtn = document.getElementById('xrBtn');
-
-    async function loadThree() {
-      const urls = [
-        'https://unpkg.com/three@0.160.0/build/three.module.js',
-        'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js'
-      ];
-      for (const url of urls) {
-        try {
-          return await import(url);
-        } catch (e) {}
-      }
-      return null;
-    }
-
-    const THREE = await loadThree();
-    if (!THREE) {
-      xrBtn.textContent = '3D読込失敗';
-      xrBtn.disabled = true;
-      // カメラはそのまま動く
-      throw new Error('Three.js load failed');
-    }
-
-    const SPRITES = [
-      [
-        "000111111000",
-        "001111111100",
-        "011100001110",
-        "111011110111",
-        "111010010111",
-        "111011110111",
-        "111100001111",
-        "011111111110",
-        "001010010100",
-        "010001100010"
-      ],
-      [
-        "001000000100",
-        "011111111110",
-        "110110110111",
-        "111111111111",
-        "110011110011",
-        "011100001110",
-        "001111111100",
-        "010101101010",
-        "100010010001",
-        "000000000000"
-      ],
-      [
-        "001001100100",
-        "011101101110",
-        "001111111100",
-        "011011110110",
-        "111111111111",
-        "101110011101",
-        "101111111101",
-        "001010010100",
-        "010000000010",
-        "000000000000"
-      ]
-    ];
-
-    const COLORS = [0x00ffc8, 0xff4fd8, 0xffe600, 0x4db8ff, 0xff6a00, 0x8cff3f];
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 50);
-    camera.position.set(0, 1.5, 0);
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setClearColor(0x000000, 0);
-    renderer.setClearAlpha(0);
-    renderer.xr.enabled = true;
-    renderer.domElement.style.background = 'transparent';
-    container.appendChild(renderer.domElement);
-
-    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
-    dirLight.position.set(1, 3, 2);
-    scene.add(dirLight);
-
-    const voxelGeo = new THREE.BoxGeometry(0.055, 0.055, 0.055);
-    const particleGeo = new THREE.BoxGeometry(0.045, 0.045, 0.045);
-
-    function createAlienGroup(spriteIndex, colorHex) {
-      const group = new THREE.Group();
-      const sprite = SPRITES[spriteIndex];
-      const mat = new THREE.MeshStandardMaterial({
-        color: colorHex,
-        emissive: colorHex,
-        emissiveIntensity: 0.45,
-        roughness: 0.3,
-        metalness: 0.1
-      });
-
-      const rows = sprite.length;
-      const cols = sprite[0].length;
-      const step = 0.06;
-
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          if (sprite[r][c] === '1') {
-            const cube = new THREE.Mesh(voxelGeo, mat);
-            cube.position.set(
-              (c - (cols - 1) / 2) * step,
-              ((rows - 1) / 2 - r) * step,
-              0
-            );
-            group.add(cube);
-          }
-        }
-      }
-
-      const hitMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.9, 0.78, 0.4),
-        new THREE.MeshBasicMaterial({ visible: false })
-      );
-      hitMesh.name = 'hitbox';
-      group.add(hitMesh);
-      return group;
-    }
-
-    const durationSec = 5.0;
-    const particles = [];
-
-    const aliens = [0.0, 0.33, 0.66].map((offset) => {
-      const a = {
-        progress: offset,
-        spriteIndex: 0,
-        color: COLORS[0],
-        startX: 0,
-        startY: 0,
-        endX: 0,
-        endY: 0,
-        phase: Math.random() * Math.PI * 2,
-        approachPlayed: false,
-        mesh: null
-      };
-      respawnAlien(a, false);
-      return a;
-    });
-
-    function respawnAlien(alien, playSound = true) {
-      if (alien.mesh) scene.remove(alien.mesh);
-      alien.spriteIndex = Math.floor(Math.random() * SPRITES.length);
-      alien.color = COLORS[Math.floor(Math.random() * COLORS.length)];
-      alien.mesh = createAlienGroup(alien.spriteIndex, alien.color);
-      alien.mesh.userData.alien = alien;
-
-      alien.startX = (Math.random() - 0.5) * 4.2;
-      alien.startY = 0.8 + Math.random() * 1.9;
-      alien.endX = alien.startX * 0.45 + (Math.random() - 0.5) * 0.8;
-      alien.endY = 1.1 + (Math.random() - 0.5) * 0.7;
-      alien.progress = playSound ? 0 : alien.progress;
-      alien.approachPlayed = false;
-
-      scene.add(alien.mesh);
-      if (playSound) window.APP.playSpawnSound();
-    }
-
-    function spawnExplosion(position, colorHex) {
-      for (let i = 0; i < 26; i++) {
-        const mat = new THREE.MeshBasicMaterial({
-          color: Math.random() < 0.25 ? 0xffffff : colorHex,
-          transparent: true,
-          opacity: 1
-        });
-        const mesh = new THREE.Mesh(particleGeo, mat);
-        mesh.position.copy(position);
-        const vel = new THREE.Vector3(
-          (Math.random() - 0.5) * 4.2,
-          (Math.random() - 0.3) * 3.8,
-          (Math.random() - 0.5) * 3.8
-        );
-        scene.add(mesh);
-        particles.push({ mesh, vel, life: 0, maxLife: 0.55 + Math.random() * 0.3 });
-      }
-    }
-
-    function tryHitWithRaycaster(raycaster) {
-      window.APP.playShotSound();
-
-      const hitboxes = aliens.map((a) => a.mesh.getObjectByName('hitbox')).filter(Boolean);
-      const hits = raycaster.intersectObjects(hitboxes, false);
-
-      if (hits.length > 0) {
-        const alien = hits[0].object.parent.userData.alien;
-        const pos = new THREE.Vector3();
-        alien.mesh.getWorldPosition(pos);
-
-        spawnExplosion(pos, alien.color);
-        window.APP.playHitSound();
-
-        window.APP.score++;
-        scoreBadge.textContent = 'HIT ' + window.APP.score;
-        respawnAlien(alien, true);
-        return true;
-      }
-      return false;
-    }
-
-    // スマホ / PC タップ撃退
-    const pointerRaycaster = new THREE.Raycaster();
-    const pointerNdc = new THREE.Vector2();
-
-    renderer.domElement.addEventListener('pointerdown', (e) => {
-      if (window.APP.isXRActive) return;
-      window.APP.unlockAudio();
-      pointerNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
-      pointerNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
-      pointerRaycaster.setFromCamera(pointerNdc, camera);
-      tryHitWithRaycaster(pointerRaycaster);
-    });
-
-    // Meta Quest コントローラー（レーザー＋トリガー）
-    const tempMatrix = new THREE.Matrix4();
-    const xrRaycaster = new THREE.Raycaster();
-
-    function setupController(index) {
-      const controller = renderer.xr.getController(index);
-      const lineGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(0, 0, -6)
-      ]);
-      const lineMat = new THREE.LineBasicMaterial({ color: 0x00ffc8, transparent: true, opacity: 0.85 });
-      const laser = new THREE.Line(lineGeo, lineMat);
-      controller.add(laser);
-
-      controller.addEventListener('selectstart', () => {
-        window.APP.unlockAudio();
-        laser.material.color.setHex(0xffe600);
-        tempMatrix.identity().extractRotation(controller.matrixWorld);
-        xrRaycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
-        xrRaycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
-        tryHitWithRaycaster(xrRaycaster);
-      });
-
-      controller.addEventListener('selectend', () => {
-        laser.material.color.setHex(0x00ffc8);
-      });
-
-      scene.add(controller);
-    }
-
-    setupController(0);
-    setupController(1);
-
-    // WebXR（パススルーMR + dom-overlay）
-    let currentSession = null;
-
-    async function checkXRSupport() {
-      if (!navigator.xr) {
-        xrBtn.textContent = 'MR 非対応';
-        xrBtn.disabled = true;
-        return;
-      }
-      try {
-        const supported = await navigator.xr.isSessionSupported('immersive-ar');
-        if (supported) {
-          xrBtn.textContent = 'ENTER MR';
-          xrBtn.disabled = false;
-        } else {
-          xrBtn.textContent = 'MR 非対応';
-          xrBtn.disabled = true;
-        }
-      } catch (e) {
-        xrBtn.textContent = 'MR 非対応';
-        xrBtn.disabled = true;
-      }
-    }
-
-    xrBtn.addEventListener('click', async () => {
-      window.APP.unlockAudio();
-      if (currentSession) {
-        await currentSession.end();
-        return;
-      }
-      try {
-        const session = await navigator.xr.requestSession('immersive-ar', {
-          optionalFeatures: ['local-floor', 'dom-overlay'],
-          domOverlay: { root: uiOverlay }
-        });
-        currentSession = session;
-        window.APP.isXRActive = true;
-
-        demoCanvas.style.display = 'none';
-        video.style.display = 'none';
-        document.body.style.background = 'transparent';
-        renderer.setClearColor(0x000000, 0);
-        renderer.setClearAlpha(0);
-
-        const overlayType = session.domOverlayState ? session.domOverlayState.type : '';
-        modeText.textContent = overlayType ? 'MR (' + overlayType + ')' : 'QUEST MR';
-        xrBtn.textContent = 'EXIT MR';
-
-        session.addEventListener('end', () => {
-          currentSession = null;
-          window.APP.isXRActive = false;
-          video.style.display = 'block';
-          document.body.style.background = '#02060c';
-          if (window.APP.isDemoMode) demoCanvas.style.display = 'block';
-          xrBtn.textContent = 'ENTER MR';
-          modeText.textContent = window.APP.isDemoMode ? 'DEMO' : 'LIVE AR';
-          camera.position.set(0, 1.5, 0);
-        });
-
-        await renderer.xr.setSession(session);
-      } catch (err) {
-        modeText.textContent = 'MR失敗: ' + (err.name || err.message);
-      }
-    });
-
-    function onResize() {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    }
-    window.addEventListener('resize', onResize);
-
-    let lastTime = performance.now();
-    renderer.setAnimationLoop((now) => {
-      const dt = Math.min(0.1, (now - lastTime) / 1000);
-      lastTime = now;
-
-      if (window.APP.isDemoMode && !window.APP.isXRActive) {
-        window.APP.drawDemoGrid(dt);
-      }
-
-      aliens.forEach((a) => {
-        a.progress += dt / durationSec;
-        if (!a.approachPlayed && a.progress >= 0.8) {
-          a.approachPlayed = true;
-          window.APP.playApproachSound();
-        }
-        if (a.progress >= 1.0) respawnAlien(a, true);
-
-        const t = a.progress;
-        const ease = Math.pow(t, 2.0);
-        const z = -9.0 + ease * 7.7;
-        const x = THREE.MathUtils.lerp(a.startX, a.endX, ease);
-        let y = THREE.MathUtils.lerp(a.startY, a.endY, ease) + Math.sin(now * 0.004 + a.phase) * 0.14;
-        if (t > 0.8) y += (Math.random() - 0.5) * ((t - 0.8) * 0.28);
-
-        a.mesh.position.set(x, y, z);
-        a.mesh.scale.setScalar(0.25 + ease * 1.15);
-        a.mesh.rotation.y = Math.sin(now * 0.002 + a.phase) * 0.25;
-      });
-
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const p = particles[i];
-        p.life += dt;
-        if (p.life >= p.maxLife) {
-          scene.remove(p.mesh);
-          p.mesh.material.dispose();
-          particles.splice(i, 1);
-          continue;
-        }
-        p.mesh.position.addScaledVector(p.vel, dt);
-        p.vel.y -= 5.2 * dt;
-        p.mesh.material.opacity = 1 - p.life / p.maxLife;
-      }
-
-      renderer.render(scene, camera);
-    });
-
-    checkXRSupport();
-  </script>
+    <!-- カメラ状態・エラー診断メッセージ -->
+    <div id="statusMsg" role="status" aria-live="polite"></div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            // DOM要素の取得
+            var cam = document.getElementById('cam');
+            var cv = document.getElementById('cv');
+            var ctx = cv.getContext('2d');
+            var muteBtn = document.getElementById('muteBtn');
+            var overlay = document.getElementById('overlay');
+            var startBtn = document.getElementById('startBtn');
+            var statusMsg = document.getElementById('statusMsg');
+
+            // ゲーム定数
+            var APPROACH_MS = 3000;
+            var FRAME_TOGGLE_MS = 220;
+            var MAX_ALIENS = 6;
+            var SPAWN_MIN_MS = 320;
+            var SPAWN_MAX_MS = 650;
+            var DOUBLE_SPAWN_CHANCE = 0.2;
+
+            // 状態変数（すべて Date.now() 基準で管理）
+            var started = false;
+            var muted = false;
+            var audioCtx = null;
+            var noiseBuffer = null;
+            var statusTimer = null;
+
+            var alienIndex = 0;
+            var aliens = [];
+            var missiles = [];
+            var particles = [];
+            var flashes = [];
+            var nextSpawnAt = 0;
+            var lastFrameTime = Date.now();
+
+            // 3種類のクラシック8ビット・エイリアン（各2フレーム）
+            var ALIENS = [
+                {
+                    name: 'squid',
+                    color: '#00ffff',
+                    frames: [
+                        [
+                            [0,0,0,1,1,0,0,0],
+                            [0,0,1,1,1,1,0,0],
+                            [0,1,1,1,1,1,1,0],
+                            [1,1,0,1,1,0,1,1],
+                            [1,1,1,1,1,1,1,1],
+                            [0,0,1,0,0,1,0,0],
+                            [0,1,0,1,1,0,1,0],
+                            [1,0,1,0,0,1,0,1]
+                        ],
+                        [
+                            [0,0,0,1,1,0,0,0],
+                            [0,0,1,1,1,1,0,0],
+                            [0,1,1,1,1,1,1,0],
+                            [1,1,0,1,1,0,1,1],
+                            [1,1,1,1,1,1,1,1],
+                            [0,1,0,1,1,0,1,0],
+                            [1,0,0,0,0,0,0,1],
+                            [0,1,0,0,0,0,1,0]
+                        ]
+                    ]
+                },
+                {
+                    name: 'crab',
+                    color: '#39ff14',
+                    frames: [
+                        [
+                            [0,0,1,0,0,0,0,0,1,0,0],
+                            [0,0,0,1,0,0,0,1,0,0,0],
+                            [0,0,1,1,1,1,1,1,1,0,0],
+                            [0,1,1,0,1,1,1,0,1,1,0],
+                            [1,1,1,1,1,1,1,1,1,1,1],
+                            [1,0,1,1,1,1,1,1,1,0,1],
+                            [1,0,1,0,0,0,0,0,1,0,1],
+                            [0,0,0,1,1,0,1,1,0,0,0]
+                        ],
+                        [
+                            [0,0,1,0,0,0,0,0,1,0,0],
+                            [1,0,0,1,0,0,0,1,0,0,1],
+                            [1,0,1,1,1,1,1,1,1,0,1],
+                            [1,1,1,0,1,1,1,0,1,1,1],
+                            [1,1,1,1,1,1,1,1,1,1,1],
+                            [0,1,1,1,1,1,1,1,1,1,0],
+                            [0,0,1,0,0,0,0,0,1,0,0],
+                            [0,1,0,0,0,0,0,0,0,1,0]
+                        ]
+                    ]
+                },
+                {
+                    name: 'octopus',
+                    color: '#ff2a85',
+                    frames: [
+                        [
+                            [0,0,0,0,1,1,1,1,0,0,0,0],
+                            [0,1,1,1,1,1,1,1,1,1,1,0],
+                            [1,1,1,1,1,1,1,1,1,1,1,1],
+                            [1,1,1,0,0,1,1,0,0,1,1,1],
+                            [1,1,1,1,1,1,1,1,1,1,1,1],
+                            [0,0,0,1,1,0,0,1,1,0,0,0],
+                            [0,0,1,1,0,1,1,0,1,1,0,0],
+                            [1,1,0,0,0,0,0,0,0,0,1,1]
+                        ],
+                        [
+                            [0,0,0,0,1,1,1,1,0,0,0,0],
+                            [0,1,1,1,1,1,1,1,1,1,1,0],
+                            [1,1,1,1,1,1,1,1,1,1,1,1],
+                            [1,1,1,0,0,1,1,0,0,1,1,1],
+                            [1,1,1,1,1,1,1,1,1,1,1,1],
+                            [0,0,1,1,1,0,0,1,1,1,0,0],
+                            [0,1,1,0,0,1,1,0,0,1,1,0],
+                            [0,0,1,1,0,0,0,0,1,1,0,0]
+                        ]
+                    ]
+                }
+            ];
+
+            // ステータス表示
+            function showStatus(text, autoHideMs) {
+                try {
+                    if (statusTimer) {
+                        clearTimeout(statusTimer);
+                        statusTimer = null;
+                    }
+                    statusMsg.textContent = String(text);
+                    statusMsg.style.display = 'block';
+                    if (autoHideMs && autoHideMs > 0) {
+                        statusTimer = setTimeout(hideStatus, autoHideMs);
+                    }
+                } catch (e) {
+                    // 無視
+                }
+            }
+
+            // ステータス非表示
+            function hideStatus() {
+                try {
+                    if (statusTimer) {
+                        clearTimeout(statusTimer);
+                        statusTimer = null;
+                    }
+                    statusMsg.textContent = '';
+                    statusMsg.style.display = 'none';
+                } catch (e) {
+                    // 無視
+                }
+            }
+
+            // グローバルエラー監視
+            window.onerror = function (message, source, lineno) {
+                var detail = String(message || 'Unknown error');
+                if (lineno) {
+                    detail += ' (L' + lineno + ')';
+                }
+                showStatus('エラー: ' + detail, 8000);
+                return false;
+            };
+
+            window.onunhandledrejection = function (event) {
+                var reason = event && event.reason ? (event.reason.message || String(event.reason)) : 'Promise rejected';
+                showStatus('非同期エラー: ' + reason, 8000);
+            };
+
+            // キャンバスサイズ同期
+            function resize() {
+                try {
+                    cv.width = window.innerWidth;
+                    cv.height = window.innerHeight;
+                } catch (e) {
+                    // 無視
+                }
+            }
+
+            // Web Audio API 初期化（再利用可能なホワイトノイズバッファを生成）
+            function initAudio() {
+                try {
+                    var AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                    if (!AudioContextClass) {
+                        return;
+                    }
+                    if (!audioCtx) {
+                        audioCtx = new AudioContextClass();
+                    }
+                    if (audioCtx.state === 'suspended') {
+                        audioCtx.resume().catch(function () {});
+                    }
+                    if (!noiseBuffer && audioCtx.sampleRate) {
+                        var len = Math.floor(audioCtx.sampleRate * 0.5);
+                        noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+                        var data = noiseBuffer.getChannelData(0);
+                        for (var i = 0; i < len; i++) {
+                            data[i] = Math.random() * 2 - 1;
+                        }
+                    }
+                } catch (e) {
+                    // AudioContextがブロックされてもゲームは続行
+                }
+            }
+
+            // ミサイル発射音（周波数スイープ＋バンドパスノイズ）
+            function playMissileSound() {
+                if (muted || !audioCtx) {
+                    return;
+                }
+                try {
+                    var now = audioCtx.currentTime;
+
+                    var osc = audioCtx.createOscillator();
+                    var oscGain = audioCtx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(920, now);
+                    osc.frequency.exponentialRampToValueAtTime(180, now + 0.16);
+                    oscGain.gain.setValueAtTime(0.11, now);
+                    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+                    osc.connect(oscGain);
+                    oscGain.connect(audioCtx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.19);
+
+                    if (noiseBuffer) {
+                        var noise = audioCtx.createBufferSource();
+                        noise.buffer = noiseBuffer;
+
+                        var filter = audioCtx.createBiquadFilter();
+                        filter.type = 'bandpass';
+                        filter.frequency.setValueAtTime(2400, now);
+                        filter.frequency.exponentialRampToValueAtTime(700, now + 0.14);
+                        filter.Q.setValueAtTime(1.8, now);
+
+                        var nGain = audioCtx.createGain();
+                        nGain.gain.setValueAtTime(0.12, now);
+                        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+                        noise.connect(filter);
+                        filter.connect(nGain);
+                        nGain.connect(audioCtx.destination);
+                        noise.start(now);
+                        noise.stop(now + 0.15);
+                    }
+                } catch (e) {
+                    // 無視
+                }
+            }
+
+            // 撃破・爆発音（ローパスノイズバースト＋低音ピッチドロップ）
+            function playExplosionSound() {
+                if (muted || !audioCtx) {
+                    return;
+                }
+                try {
+                    var now = audioCtx.currentTime;
+                    var dur = 0.42;
+
+                    if (noiseBuffer) {
+                        var src = audioCtx.createBufferSource();
+                        src.buffer = noiseBuffer;
+
+                        var lp = audioCtx.createBiquadFilter();
+                        lp.type = 'lowpass';
+                        lp.frequency.setValueAtTime(1800, now);
+                        lp.frequency.exponentialRampToValueAtTime(120, now + dur);
+
+                        var nGain = audioCtx.createGain();
+                        nGain.gain.setValueAtTime(0.28, now);
+                        nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+                        src.connect(lp);
+                        lp.connect(nGain);
+                        nGain.connect(audioCtx.destination);
+                        src.start(now);
+                        src.stop(now + dur + 0.02);
+                    }
+
+                    var sub = audioCtx.createOscillator();
+                    var sGain = audioCtx.createGain();
+                    sub.type = 'triangle';
+                    sub.frequency.setValueAtTime(150, now);
+                    sub.frequency.exponentialRampToValueAtTime(32, now + 0.34);
+                    sGain.gain.setValueAtTime(0.32, now);
+                    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+                    sub.connect(sGain);
+                    sGain.connect(audioCtx.destination);
+                    sub.start(now);
+                    sub.stop(now + 0.38);
+                } catch (e) {
+                    // 無視
+                }
+            }
+
+            // エイリアン1体を出現させる
+            function spawnAlien(now, customX, customY) {
+                var def = ALIENS[alienIndex % ALIENS.length];
+                alienIndex = (alienIndex + 1) % ALIENS.length;
+                var originX = (typeof customX === 'number') ? customX : (0.15 + Math.random() * 0.70);
+                var originY = (typeof customY === 'number') ? customY : (0.18 + Math.random() * 0.64);
+                var alien = {
+                    def: def,
+                    spawnTime: now || Date.now(),
+                    originX: originX,
+                    originY: originY,
+                    progress: 0,
+                    hitBox: null
+                };
+                aliens.push(alien);
+                return alien;
+            }
+
+            // 通常1匹、20%の確率（空きが2枠以上ある時）で離れた位置に2匹同時出現
+            function spawnWave(now) {
+                var t = now || Date.now();
+                if (aliens.length >= MAX_ALIENS) {
+                    return;
+                }
+
+                var first = spawnAlien(t);
+
+                if (aliens.length <= MAX_ALIENS - 1 && Math.random() < DOUBLE_SPAWN_CHANCE) {
+                    var secondX = 0.15 + Math.random() * 0.70;
+                    var secondY = 0.18 + Math.random() * 0.64;
+                    var tries = 0;
+                    while (
+                        tries < 12 &&
+                        Math.abs(secondX - first.originX) < 0.25 &&
+                        Math.abs(secondY - first.originY) < 0.25
+                    ) {
+                        secondX = 0.15 + Math.random() * 0.70;
+                        secondY = 0.18 + Math.random() * 0.64;
+                        tries++;
+                    }
+                    if (Math.abs(secondX - first.originX) < 0.25 && Math.abs(secondY - first.originY) < 0.25) {
+                        secondX = (first.originX < 0.5) ? (first.originX + 0.35) : (first.originX - 0.35);
+                        secondX = Math.max(0.15, Math.min(0.85, secondX));
+                    }
+                    spawnAlien(t, secondX, secondY);
+                }
+            }
+
+            // 次のスポーン時刻を予約
+            function scheduleNextSpawn(now) {
+                var delay = SPAWN_MIN_MS + Math.random() * (SPAWN_MAX_MS - SPAWN_MIN_MS);
+                nextSpawnAt = now + delay;
+            }
+
+            // 爆発パーティクルと白フラッシュの生成
+            function createExplosion(cx, cy, color, size) {
+                var count = 18 + Math.floor(Math.random() * 7); // 18〜24個
+                var speedBase = Math.max(140, Math.min(460, size * 1.15));
+                var now = Date.now();
+                var palette = ['#ffffff', color, '#ffe600', '#ff6b00'];
+
+                for (var i = 0; i < count; i++) {
+                    var angle = Math.random() * Math.PI * 2;
+                    var speed = speedBase * (0.35 + Math.random() * 0.9);
+                    particles.push({
+                        x: cx,
+                        y: cy,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed,
+                        size: Math.max(6, Math.floor(size * 0.05 + Math.random() * 7)),
+                        color: palette[i % palette.length],
+                        born: now,
+                        life: 440
+                    });
+                }
+
+                flashes.push({
+                    x: cx,
+                    y: cy,
+                    radius: Math.max(22, size * 0.38),
+                    born: now,
+                    life: 130
+                });
+
+                playExplosionSound();
+            }
+
+            // ミサイル発射
+            function launchMissile(tx, ty) {
+                var now = Date.now();
+                missiles.push({
+                    sx: cv.width * 0.5,
+                    sy: cv.height + 10,
+                    tx: tx,
+                    ty: ty,
+                    born: now,
+                    life: 170
+                });
+                playMissileSound();
+            }
+
+            // エイリアン1体の描画（黒い縁取り付きで明るいAR背景でもくっきり表示）
+            function drawAlien(al, now, w, h) {
+                var elapsed = now - al.spawnTime;
+                var progress = Math.min(1, Math.max(0, elapsed / APPROACH_MS));
+                al.progress = progress;
+
+                var minDim = Math.min(w, h);
+                var minSize = Math.max(8, minDim * 0.025);
+                var maxSize = minDim * 0.65;
+                var scaleFactor = Math.pow(progress, 2.8);
+                var totalW = minSize + (maxSize - minSize) * scaleFactor;
+
+                var frameIdx = Math.floor(elapsed / FRAME_TOGGLE_MS) % 2;
+                var bitmap = al.def.frames[frameIdx];
+                var rows = bitmap.length;
+                var cols = bitmap[0].length;
+                var pixelSize = totalW / cols;
+                var totalH = pixelSize * rows;
+
+                // 画面中央から外側へ向かう控えめなパララックス
+                var offsetX = (al.originX - 0.5) * w * (1 + scaleFactor * 0.35);
+                var offsetY = (al.originY - 0.5) * h * (1 + scaleFactor * 0.35);
+                var cx = Math.max(w * 0.10, Math.min(w * 0.90, w * 0.5 + offsetX));
+                var cy = Math.max(h * 0.10, Math.min(h * 0.90, h * 0.5 + offsetY));
+
+                var startX = Math.round(cx - totalW / 2);
+                var startY = Math.round(cy - totalH / 2);
+
+                ctx.save();
+                ctx.fillStyle = al.def.color;
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+                ctx.lineWidth = Math.max(1.5, pixelSize * 0.12);
+
+                for (var r = 0; r < rows; r++) {
+                    var row = bitmap[r];
+                    for (var c = 0; c < cols; c++) {
+                        if (row[c] === 1) {
+                            var px = startX + Math.round(c * pixelSize);
+                            var py = startY + Math.round(r * pixelSize);
+                            var ps = Math.ceil(pixelSize);
+                            ctx.strokeRect(px, py, ps, ps);
+                            ctx.fillRect(px, py, ps, ps);
+                        }
+                    }
+                }
+                ctx.restore();
+
+                al.hitBox = {
+                    x: startX - 24,
+                    y: startY - 24,
+                    w: totalW + 48,
+                    h: totalH + 48,
+                    cx: cx,
+                    cy: cy,
+                    size: totalW,
+                    color: al.def.color
+                };
+            }
+
+            // 2段階フォールバック付き非同期カメラ起動
+            function startCamera() {
+                try {
+                    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                        showStatus('カメラ非対応（https:// または localhost で開いてください）');
+                        return;
+                    }
+
+                    showStatus('カメラ起動中...');
+                    var lastError = null;
+
+                    function handleStream(stream) {
+                        try {
+                            cam.srcObject = stream;
+                            var playPromise = cam.play();
+                            if (playPromise && typeof playPromise.then === 'function') {
+                                playPromise.then(function () {
+                                    hideStatus();
+                                }).catch(function (playErr) {
+                                    var pName = (playErr && playErr.name) ? playErr.name : 'PlayError';
+                                    showStatus('カメラ再生エラー [' + pName + ']');
+                                });
+                            } else {
+                                hideStatus();
+                            }
+                        } catch (e) {
+                            var eName = (e && e.name) ? e.name : 'StreamError';
+                            showStatus('カメラ接続エラー [' + eName + ']');
+                        }
+                    }
+
+                    function handleFailure(err) {
+                        var errName = (err && err.name) ? err.name : 'UnknownError';
+                        var reason = 'カメラを起動できませんでした';
+                        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+                            reason = 'カメラの許可が拒否されました';
+                        } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+                            reason = '利用可能なカメラが見つかりません';
+                        } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+                            reason = 'カメラが他のアプリで使用中です';
+                        } else if (errName === 'SecurityError') {
+                            reason = 'HTTPS環境が必要です';
+                        }
+                        showStatus(reason + ' [' + errName + ']');
+                    }
+
+                    navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: { ideal: 'environment' } },
+                        audio: false
+                    }).then(handleStream).catch(function (err1) {
+                        lastError = err1;
+                        navigator.mediaDevices.getUserMedia({
+                            video: true,
+                            audio: false
+                        }).then(handleStream).catch(function (err2) {
+                            handleFailure(err2 || lastError);
+                        });
+                    });
+                } catch (e) {
+                    var name = (e && e.name) ? e.name : 'CameraInitError';
+                    showStatus('カメラ初期化エラー [' + name + ']');
+                }
+            }
+
+            // メイン描画ループ（Date.now()統一）
+            function drawLoop() {
+                var now = Date.now();
+                var dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
+                lastFrameTime = now;
+
+                var w = cv.width;
+                var h = cv.height;
+                ctx.clearRect(0, 0, w, h);
+
+                // スポーン判定
+                if (started && aliens.length < MAX_ALIENS && now >= nextSpawnAt) {
+                    spawnWave(now);
+                    scheduleNextSpawn(now);
+                }
+
+                // 3秒到達済みのエイリアンを除去し、progressを更新
+                for (var idx = aliens.length - 1; idx >= 0; idx--) {
+                    var p = (now - aliens[idx].spawnTime) / APPROACH_MS;
+                    if (p >= 1) {
+                        aliens.splice(idx, 1);
+                    } else {
+                        aliens[idx].progress = Math.max(0, p);
+                    }
+                }
+
+                // 奥（progress小）→ 手前（progress大）の順にソートして描画
+                aliens.sort(function (a, b) {
+                    return a.progress - b.progress;
+                });
+
+                for (var a = 0; a < aliens.length; a++) {
+                    drawAlien(aliens[a], now, w, h);
+                }
+
+                // ミサイル描画
+                for (var m = missiles.length - 1; m >= 0; m--) {
+                    var ms = missiles[m];
+                    var mAge = now - ms.born;
+                    if (mAge >= ms.life) {
+                        missiles.splice(m, 1);
+                        continue;
+                    }
+                    var t = mAge / ms.life;
+                    var tailT = Math.max(0, t - 0.35);
+                    var hx = ms.sx + (ms.tx - ms.sx) * t;
+                    var hy = ms.sy + (ms.ty - ms.sy) * t;
+                    var tx = ms.sx + (ms.tx - ms.sx) * tailT;
+                    var ty = ms.sy + (ms.ty - ms.sy) * tailT;
+
+                    ctx.save();
+                    ctx.globalAlpha = Math.max(0, 1 - t * 0.45);
+                    ctx.strokeStyle = '#39ff14';
+                    ctx.lineWidth = 6;
+                    ctx.lineCap = 'square';
+                    ctx.beginPath();
+                    ctx.moveTo(tx, ty);
+                    ctx.lineTo(hx, hy);
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(Math.round(hx - 6), Math.round(hy - 6), 12, 12);
+                    ctx.restore();
+                }
+
+                // 白フラッシュ円描画
+                for (var f = flashes.length - 1; f >= 0; f--) {
+                    var fl = flashes[f];
+                    var fAge = now - fl.born;
+                    if (fAge >= fl.life) {
+                        flashes.splice(f, 1);
+                        continue;
+                    }
+                    var fRatio = fAge / fl.life;
+                    ctx.save();
+                    ctx.globalAlpha = Math.max(0, 1 - fRatio);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.beginPath();
+                    ctx.arc(fl.x, fl.y, fl.radius * (0.6 + fRatio * 0.8), 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+
+                // 爆発パーティクル描画
+                for (var i = particles.length - 1; i >= 0; i--) {
+                    var pt = particles[i];
+                    var age = now - pt.born;
+                    if (age >= pt.life) {
+                        particles.splice(i, 1);
+                        continue;
+                    }
+                    pt.x += pt.vx * dt;
+                    pt.y += pt.vy * dt;
+                    ctx.save();
+                    ctx.globalAlpha = Math.max(0, 1 - age / pt.life);
+                    ctx.fillStyle = pt.color;
+                    ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+                    ctx.restore();
+                }
+
+                requestAnimationFrame(drawLoop);
+            }
+
+            // タップ／クリック時の射撃＆手前優先ヒット判定
+            function handleTap(e) {
+                if (!started) {
+                    return;
+                }
+                initAudio();
+                var rect = cv.getBoundingClientRect();
+                var px = e.clientX - rect.left;
+                var py = e.clientY - rect.top;
+
+                launchMissile(px, py);
+
+                // 手前（progress大 = 配列末尾）から優先判定
+                for (var i = aliens.length - 1; i >= 0; i--) {
+                    var al = aliens[i];
+                    var hb = al.hitBox;
+                    if (!hb) {
+                        continue;
+                    }
+                    if (px >= hb.x && px <= hb.x + hb.w && py >= hb.y && py <= hb.y + hb.h) {
+                        createExplosion(hb.cx, hb.cy, hb.color, hb.size);
+                        aliens.splice(i, 1);
+                        break;
+                    }
+                }
+            }
+
+            // アプリ開始（カメラ起動を待たずに即座にループ開始）
+            function startApp(e) {
+                if (e && typeof e.stopPropagation === 'function') {
+                    e.stopPropagation();
+                }
+                if (started) {
+                    return;
+                }
+                started = true;
+
+                overlay.style.display = 'none';
+                resize();
+
+                try {
+                    initAudio();
+                } catch (err) {
+                    // 無視
+                }
+
+                var now = Date.now();
+                aliens = [];
+                missiles = [];
+                particles = [];
+                flashes = [];
+                lastFrameTime = now;
+
+                spawnWave(now);
+                scheduleNextSpawn(now);
+                requestAnimationFrame(drawLoop);
+                startCamera();
+            }
+
+            // イベントリスナー登録
+            window.addEventListener('resize', resize);
+            cv.addEventListener('pointerdown', handleTap);
+            startBtn.addEventListener('click', startApp);
+            overlay.addEventListener('click', startApp);
+
+            muteBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                muted = !muted;
+                muteBtn.textContent = muted ? '🔇' : '🔊';
+                if (!muted) {
+                    initAudio();
+                }
+            });
+
+            // 初期サイズ設定
+            resize();
+        })();
+    </script>
 </body>
 </html>
+```
