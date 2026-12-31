@@ -1,10 +1,9 @@
-```html
 <!DOCTYPE html>
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>AR インベーダー 3秒ラッシュ</title>
+    <title>AR インベーダー 3秒ラッシュ（UFO対応）</title>
     <style>
         /* 基本レイアウト（フルスクリーン・スクロール・選択禁止） */
         html, body {
@@ -125,7 +124,7 @@
     <!-- 背面カメラ（透明posterでAndroid WebViewのデフォルト再生アイコンを抑制） -->
     <video id="cam" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
 
-    <!-- エイリアン・ミサイル・爆発描画キャンバス -->
+    <!-- エイリアン・UFO・ミサイル・爆発描画キャンバス -->
     <canvas id="cv"></canvas>
 
     <!-- 右上のサウンド切替ボタン -->
@@ -160,6 +159,11 @@
             var SPAWN_MAX_MS = 650;
             var DOUBLE_SPAWN_CHANCE = 0.2;
 
+            // UFO設定
+            var UFO_CROSS_MS = 1500;      // 1.5秒で画面を横切って消える
+            var UFO_MIN_WAIT_MS = 4500;   // 次の出現抽選までの最短待機時間
+            var UFO_MAX_WAIT_MS = 11000;  // 次の出現抽選までの最長待機時間
+
             // 状態変数（すべて Date.now() 基準で管理）
             var started = false;
             var muted = false;
@@ -169,6 +173,9 @@
 
             var alienIndex = 0;
             var aliens = [];
+            var ufo = null;
+            var ufoSoundNodes = null;
+            var nextUfoAt = 0;
             var missiles = [];
             var particles = [];
             var flashes = [];
@@ -255,6 +262,17 @@
                         ]
                     ]
                 }
+            ];
+
+            // 8ビットUFO（イエロー・ドット絵）
+            var UFO_BITMAP = [
+                [0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0],
+                [0,0,0,1,1,1,1,1,1,1,1,1,1,0,0,0],
+                [0,0,1,1,1,1,1,1,1,1,1,1,1,1,0,0],
+                [0,1,1,0,1,1,0,1,1,0,1,1,0,1,1,0],
+                [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+                [0,0,1,1,1,0,0,1,1,0,0,1,1,1,0,0],
+                [0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0]
             ];
 
             // ステータス表示
@@ -429,6 +447,86 @@
                 }
             }
 
+            // UFO出現音「ピヨピヨ」を停止
+            function stopUfoSound() {
+                if (!ufoSoundNodes) {
+                    return;
+                }
+                try {
+                    if (ufoSoundNodes.osc) {
+                        ufoSoundNodes.osc.stop();
+                    }
+                    if (ufoSoundNodes.lfo) {
+                        ufoSoundNodes.lfo.stop();
+                    }
+                } catch (e) {
+                    // すでに停止している場合は無視
+                }
+                ufoSoundNodes = null;
+            }
+
+            // UFO出現音「ピヨピヨ」（1.5秒間のLFO変調ビブラート）
+            function playUfoSound() {
+                stopUfoSound();
+                if (muted || !audioCtx) {
+                    return;
+                }
+                try {
+                    var now = audioCtx.currentTime;
+                    var dur = UFO_CROSS_MS / 1000;
+
+                    var osc = audioCtx.createOscillator();
+                    var lfo = audioCtx.createOscillator();
+                    var lfoGain = audioCtx.createGain();
+                    var mainGain = audioCtx.createGain();
+
+                    // 高音寄りの矩形波を速いLFOで上下に揺らして「ピヨピヨ」感を演出
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(760, now);
+
+                    lfo.type = 'sine';
+                    lfo.frequency.setValueAtTime(9.5, now); // 約9.5Hzの揺れ
+                    lfoGain.gain.setValueAtTime(240, now);  // 520Hz〜1000Hzを行き来
+
+                    mainGain.gain.setValueAtTime(0.001, now);
+                    mainGain.gain.linearRampToValueAtTime(0.08, now + 0.05);
+                    mainGain.gain.setValueAtTime(0.08, now + dur - 0.08);
+                    mainGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+                    lfo.connect(lfoGain);
+                    lfoGain.connect(osc.frequency);
+                    osc.connect(mainGain);
+                    mainGain.connect(audioCtx.destination);
+
+                    osc.start(now);
+                    lfo.start(now);
+                    osc.stop(now + dur + 0.02);
+                    lfo.stop(now + dur + 0.02);
+
+                    ufoSoundNodes = { osc: osc, lfo: lfo };
+                } catch (e) {
+                    // 無視
+                }
+            }
+
+            // 次のUFO出現予定時刻を乱数で予約
+            function scheduleNextUfo(now) {
+                nextUfoAt = now + UFO_MIN_WAIT_MS + Math.random() * (UFO_MAX_WAIT_MS - UFO_MIN_WAIT_MS);
+            }
+
+            // UFOを左→右 または 右→左（50%の乱数）で出現させる
+            function spawnUfo(now) {
+                var fromLeft = Math.random() < 0.5;
+                var yRatio = 0.14 + Math.random() * 0.14; // 画面上部のランダムな高さ
+                ufo = {
+                    spawnTime: now || Date.now(),
+                    fromLeft: fromLeft,
+                    yRatio: yRatio,
+                    hitBox: null
+                };
+                playUfoSound();
+            }
+
             // エイリアン1体を出現させる
             function spawnAlien(now, customX, customY) {
                 var def = ALIENS[alienIndex % ALIENS.length];
@@ -589,6 +687,67 @@
                 };
             }
 
+            // UFO描画（左→右 または 右→左に1.5秒で高速横断・黄色点滅）
+            function drawUfo(now, w, h) {
+                if (!ufo) {
+                    return;
+                }
+                var elapsed = now - ufo.spawnTime;
+                var progress = elapsed / UFO_CROSS_MS;
+                if (progress >= 1) {
+                    stopUfoSound();
+                    ufo = null;
+                    scheduleNextUfo(now);
+                    return;
+                }
+
+                var rows = UFO_BITMAP.length;
+                var cols = UFO_BITMAP[0].length;
+                var totalW = Math.max(76, Math.min(w, h) * 0.22);
+                var pixelSize = totalW / cols;
+                var totalH = pixelSize * rows;
+
+                var startEdge = -totalW;
+                var endEdge = w + totalW;
+                var cx = ufo.fromLeft
+                    ? (startEdge + (endEdge - startEdge) * progress)
+                    : (endEdge - (endEdge - startEdge) * progress);
+                var cy = h * ufo.yRatio + Math.sin(progress * Math.PI * 6) * 6; // わずかな上下揺れ
+
+                var startX = Math.round(cx - totalW / 2);
+                var startY = Math.round(cy - totalH / 2);
+
+                ctx.save();
+                ctx.fillStyle = (Math.floor(elapsed / 90) % 2 === 0) ? '#ffe600' : '#ffaa00';
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+                ctx.lineWidth = Math.max(1.5, pixelSize * 0.14);
+
+                for (var r = 0; r < rows; r++) {
+                    var row = UFO_BITMAP[r];
+                    for (var c = 0; c < cols; c++) {
+                        if (row[c] === 1) {
+                            var px = startX + Math.round(c * pixelSize);
+                            var py = startY + Math.round(r * pixelSize);
+                            var ps = Math.ceil(pixelSize);
+                            ctx.strokeRect(px, py, ps, ps);
+                            ctx.fillRect(px, py, ps, ps);
+                        }
+                    }
+                }
+                ctx.restore();
+
+                ufo.hitBox = {
+                    x: startX - 28,
+                    y: startY - 28,
+                    w: totalW + 56,
+                    h: totalH + 56,
+                    cx: cx,
+                    cy: cy,
+                    size: totalW * 1.15,
+                    color: '#ffe600'
+                };
+            }
+
             // 2段階フォールバック付き非同期カメラ起動
             function startCamera() {
                 try {
@@ -663,10 +822,15 @@
                 var h = cv.height;
                 ctx.clearRect(0, 0, w, h);
 
-                // スポーン判定
+                // エイリアンスポーン判定
                 if (started && aliens.length < MAX_ALIENS && now >= nextSpawnAt) {
                     spawnWave(now);
                     scheduleNextSpawn(now);
+                }
+
+                // UFOスポーン判定
+                if (started && !ufo && now >= nextUfoAt) {
+                    spawnUfo(now);
                 }
 
                 // 3秒到達済みのエイリアンを除去し、progressを更新
@@ -687,6 +851,9 @@
                 for (var a = 0; a < aliens.length; a++) {
                     drawAlien(aliens[a], now, w, h);
                 }
+
+                // UFO描画（手前寄りで視認性確保）
+                drawUfo(now, w, h);
 
                 // ミサイル描画
                 for (var m = missiles.length - 1; m >= 0; m--) {
@@ -756,7 +923,7 @@
                 requestAnimationFrame(drawLoop);
             }
 
-            // タップ／クリック時の射撃＆手前優先ヒット判定
+            // タップ／クリック時の射撃＆ヒット判定（UFO → 手前のエイリアンの順）
             function handleTap(e) {
                 if (!started) {
                     return;
@@ -767,6 +934,18 @@
                 var py = e.clientY - rect.top;
 
                 launchMissile(px, py);
+
+                // まずUFOの当たり判定を優先チェック
+                if (ufo && ufo.hitBox) {
+                    var ub = ufo.hitBox;
+                    if (px >= ub.x && px <= ub.x + ub.w && py >= ub.y && py <= ub.y + ub.h) {
+                        createExplosion(ub.cx, ub.cy, ub.color, ub.size);
+                        stopUfoSound();
+                        ufo = null;
+                        scheduleNextUfo(Date.now());
+                        return;
+                    }
+                }
 
                 // 手前（progress大 = 配列末尾）から優先判定
                 for (var i = aliens.length - 1; i >= 0; i--) {
@@ -804,6 +983,8 @@
 
                 var now = Date.now();
                 aliens = [];
+                ufo = null;
+                stopUfoSound();
                 missiles = [];
                 particles = [];
                 flashes = [];
@@ -811,6 +992,7 @@
 
                 spawnWave(now);
                 scheduleNextSpawn(now);
+                scheduleNextUfo(now);
                 requestAnimationFrame(drawLoop);
                 startCamera();
             }
@@ -825,7 +1007,9 @@
                 e.stopPropagation();
                 muted = !muted;
                 muteBtn.textContent = muted ? '🔇' : '🔊';
-                if (!muted) {
+                if (muted) {
+                    stopUfoSound();
+                } else {
                     initAudio();
                 }
             });
@@ -836,4 +1020,3 @@
     </script>
 </body>
 </html>
-```
