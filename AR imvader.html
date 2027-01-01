@@ -345,7 +345,7 @@
                         audioCtx.resume().catch(function () {});
                     }
                     if (!noiseBuffer && audioCtx.sampleRate) {
-                        var len = Math.floor(audioCtx.sampleRate * 0.5);
+                        var len = Math.floor(audioCtx.sampleRate * 1.0);
                         noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
                         var data = noiseBuffer.getChannelData(0);
                         for (var i = 0; i < len; i++) {
@@ -442,6 +442,83 @@
                     sGain.connect(audioCtx.destination);
                     sub.start(now);
                     sub.stop(now + 0.38);
+                } catch (e) {
+                    // 無視
+                }
+            }
+
+            // UFO撃破専用の派手な効果音（大爆発ノイズ＋重低音＋8ビット上昇ファンファーレ＋キラキラスイープ）
+            function playUfoExplosionSound() {
+                if (muted || !audioCtx) {
+                    return;
+                }
+                try {
+                    var now = audioCtx.currentTime;
+
+                    // 1. 長め＆迫力ある大爆発ノイズ
+                    if (noiseBuffer) {
+                        var src = audioCtx.createBufferSource();
+                        src.buffer = noiseBuffer;
+
+                        var lp = audioCtx.createBiquadFilter();
+                        lp.type = 'lowpass';
+                        lp.frequency.setValueAtTime(3200, now);
+                        lp.frequency.exponentialRampToValueAtTime(90, now + 0.78);
+
+                        var nGain = audioCtx.createGain();
+                        nGain.gain.setValueAtTime(0.36, now);
+                        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+
+                        src.connect(lp);
+                        lp.connect(nGain);
+                        nGain.connect(audioCtx.destination);
+                        src.start(now);
+                        src.stop(now + 0.82);
+                    }
+
+                    // 2. 重低音ドーン（サブベースドロップ）
+                    var sub = audioCtx.createOscillator();
+                    var sGain = audioCtx.createGain();
+                    sub.type = 'triangle';
+                    sub.frequency.setValueAtTime(190, now);
+                    sub.frequency.exponentialRampToValueAtTime(26, now + 0.62);
+                    sGain.gain.setValueAtTime(0.38, now);
+                    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.66);
+                    sub.connect(sGain);
+                    sGain.connect(audioCtx.destination);
+                    sub.start(now);
+                    sub.stop(now + 0.68);
+
+                    // 3. 8ビット風の派手なボーナス上昇ファンファーレ（高速アルペジオ）
+                    var notes = [523.25, 659.25, 783.99, 1046.50, 1318.51, 1567.98]; // C5 E5 G5 C6 E6 G6
+                    for (var i = 0; i < notes.length; i++) {
+                        var t0 = now + 0.04 + i * 0.065;
+                        var arp = audioCtx.createOscillator();
+                        var aGain = audioCtx.createGain();
+                        arp.type = 'square';
+                        arp.frequency.setValueAtTime(notes[i], t0);
+                        aGain.gain.setValueAtTime(0.11, t0);
+                        aGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+                        arp.connect(aGain);
+                        aGain.connect(audioCtx.destination);
+                        arp.start(t0);
+                        arp.stop(t0 + 0.17);
+                    }
+
+                    // 4. 最後のキラキラ下降→上昇シマー余韻
+                    var shimmer = audioCtx.createOscillator();
+                    var shGain = audioCtx.createGain();
+                    shimmer.type = 'sine';
+                    shimmer.frequency.setValueAtTime(1800, now + 0.42);
+                    shimmer.frequency.exponentialRampToValueAtTime(900, now + 0.56);
+                    shimmer.frequency.exponentialRampToValueAtTime(2400, now + 0.85);
+                    shGain.gain.setValueAtTime(0.001, now + 0.42);
+                    shGain.gain.linearRampToValueAtTime(0.11, now + 0.48);
+                    shGain.gain.exponentialRampToValueAtTime(0.001, now + 0.90);
+                    shimmer.connect(shGain);
+                    shGain.connect(audioCtx.destination);
+                    shimmer.start(now + 0.42);
+                    shimmer.stop(now + 0.92);
                 } catch (e) {
                     // 無視
                 }
@@ -581,37 +658,44 @@
                 nextSpawnAt = now + delay;
             }
 
-            // 爆発パーティクルと白フラッシュの生成
-            function createExplosion(cx, cy, color, size) {
-                var count = 18 + Math.floor(Math.random() * 7); // 18〜24個
-                var speedBase = Math.max(140, Math.min(460, size * 1.15));
+            // 爆発パーティクルと白フラッシュの生成（isUfo が true なら派手な大爆発）
+            function createExplosion(cx, cy, color, size, isUfo) {
+                var count = isUfo ? 36 : (18 + Math.floor(Math.random() * 7));
+                var speedBase = Math.max(140, Math.min(isUfo ? 560 : 460, size * (isUfo ? 1.55 : 1.15)));
                 var now = Date.now();
-                var palette = ['#ffffff', color, '#ffe600', '#ff6b00'];
+                var palette = isUfo
+                    ? ['#ffffff', '#ffe600', '#ffaa00', '#ff2a85', '#00ffff']
+                    : ['#ffffff', color, '#ffe600', '#ff6b00'];
+                var life = isUfo ? 650 : 440;
 
                 for (var i = 0; i < count; i++) {
                     var angle = Math.random() * Math.PI * 2;
-                    var speed = speedBase * (0.35 + Math.random() * 0.9);
+                    var speed = speedBase * (0.35 + Math.random() * 0.95);
                     particles.push({
                         x: cx,
                         y: cy,
                         vx: Math.cos(angle) * speed,
                         vy: Math.sin(angle) * speed,
-                        size: Math.max(6, Math.floor(size * 0.05 + Math.random() * 7)),
+                        size: Math.max(6, Math.floor(size * (isUfo ? 0.065 : 0.05) + Math.random() * (isUfo ? 10 : 7))),
                         color: palette[i % palette.length],
                         born: now,
-                        life: 440
+                        life: life
                     });
                 }
 
                 flashes.push({
                     x: cx,
                     y: cy,
-                    radius: Math.max(22, size * 0.38),
+                    radius: Math.max(isUfo ? 46 : 22, size * (isUfo ? 0.65 : 0.38)),
                     born: now,
-                    life: 130
+                    life: isUfo ? 220 : 130
                 });
 
-                playExplosionSound();
+                if (isUfo) {
+                    playUfoExplosionSound();
+                } else {
+                    playExplosionSound();
+                }
             }
 
             // ミサイル発射
@@ -939,7 +1023,7 @@
                 if (ufo && ufo.hitBox) {
                     var ub = ufo.hitBox;
                     if (px >= ub.x && px <= ub.x + ub.w && py >= ub.y && py <= ub.y + ub.h) {
-                        createExplosion(ub.cx, ub.cy, ub.color, ub.size);
+                        createExplosion(ub.cx, ub.cy, ub.color, ub.size, true);
                         stopUfoSound();
                         ufo = null;
                         scheduleNextUfo(Date.now());
@@ -955,7 +1039,7 @@
                         continue;
                     }
                     if (px >= hb.x && px <= hb.x + hb.w && py >= hb.y && py <= hb.y + hb.h) {
-                        createExplosion(hb.cx, hb.cy, hb.color, hb.size);
+                        createExplosion(hb.cx, hb.cy, hb.color, hb.size, false);
                         aliens.splice(i, 1);
                         break;
                     }
