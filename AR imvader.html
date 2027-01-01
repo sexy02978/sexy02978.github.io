@@ -152,7 +152,7 @@
             var statusMsg = document.getElementById('statusMsg');
 
             // ゲーム定数
-            var APPROACH_MS = 3000;
+            var DEFAULT_APPROACH_MS = 3000;
             var FRAME_TOGGLE_MS = 220;
             var MAX_ALIENS = 6;
             var SPAWN_MIN_MS = 320;
@@ -182,11 +182,12 @@
             var nextSpawnAt = 0;
             var lastFrameTime = Date.now();
 
-            // 3種類のクラシック8ビット・エイリアン（各2フレーム）
+            // 3種類のクラシック8ビット・エイリアン（色ごとに接近時間を設定）
             var ALIENS = [
                 {
                     name: 'squid',
                     color: '#00ffff',
+                    approachMs: 2300, // 水色: 2.3秒
                     frames: [
                         [
                             [0,0,0,1,1,0,0,0],
@@ -213,6 +214,7 @@
                 {
                     name: 'crab',
                     color: '#39ff14',
+                    approachMs: 3000, // 緑: 3.0秒
                     frames: [
                         [
                             [0,0,1,0,0,0,0,0,1,0,0],
@@ -239,6 +241,7 @@
                 {
                     name: 'octopus',
                     color: '#ff2a85',
+                    approachMs: 4000, // 赤: 4.0秒
                     frames: [
                         [
                             [0,0,0,0,1,1,1,1,0,0,0,0],
@@ -714,8 +717,9 @@
 
             // エイリアン1体の描画（黒い縁取り付きで明るいAR背景でもくっきり表示）
             function drawAlien(al, now, w, h) {
+                var approachMs = al.def.approachMs || DEFAULT_APPROACH_MS;
                 var elapsed = now - al.spawnTime;
-                var progress = Math.min(1, Math.max(0, elapsed / APPROACH_MS));
+                var progress = Math.min(1, Math.max(0, elapsed / approachMs));
                 al.progress = progress;
 
                 var minDim = Math.min(w, h);
@@ -917,9 +921,10 @@
                     spawnUfo(now);
                 }
 
-                // 3秒到達済みのエイリアンを除去し、progressを更新
+                // 各エイリアンの接近時間到達を判定し、progressを更新
                 for (var idx = aliens.length - 1; idx >= 0; idx--) {
-                    var p = (now - aliens[idx].spawnTime) / APPROACH_MS;
+                    var approachMs = aliens[idx].def.approachMs || DEFAULT_APPROACH_MS;
+                    var p = (now - aliens[idx].spawnTime) / approachMs;
                     if (p >= 1) {
                         aliens.splice(idx, 1);
                     } else {
