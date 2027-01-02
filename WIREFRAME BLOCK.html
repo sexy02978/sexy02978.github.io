@@ -77,9 +77,15 @@
       border: 1px solid rgba(0, 246, 255, 0.55);
       box-shadow: 0 0 10px rgba(0, 246, 255, 0.25), inset 0 0 8px rgba(0, 246, 255, 0.12);
       padding: 6px 10px;
-      background: rgba(0, 8, 12, 0.9);
+      background: #000000;
       font-size: 12px;
       letter-spacing: 0.08em;
+      position: relative;
+      z-index: 20;
+      isolation: isolate;
+      transform: translateZ(0);
+      will-change: transform;
+      flex: 0 0 auto;
     }
 
     .hud-group {
@@ -113,6 +119,29 @@
       color: var(--white);
       font-weight: 700;
       text-shadow: 0 0 6px var(--cyan);
+      font-variant-numeric: tabular-nums;
+      display: inline-block;
+      min-width: 1ch;
+    }
+
+    #hudScore, #hudHigh {
+      min-width: 5ch;
+      text-align: right;
+    }
+
+    #hudLevel {
+      min-width: 2ch;
+      text-align: right;
+    }
+
+    #hudLives {
+      min-width: 1ch;
+      text-align: center;
+    }
+
+    #hudPaddle {
+      min-width: 5ch;
+      text-align: right;
     }
 
     .stat-value.amber {
@@ -165,6 +194,8 @@
       align-items: center;
       justify-content: center;
       position: relative;
+      overflow: hidden;
+      z-index: 10;
     }
 
     canvas#gameCanvas {
@@ -178,31 +209,6 @@
       cursor: none;
       max-width: 100%;
       max-height: 100%;
-    }
-
-    /* Bottom Control Bar */
-    .footer-controls {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 11px;
-      color: rgba(0, 246, 255, 0.7);
-      letter-spacing: 0.06em;
-      padding: 0 2px;
-    }
-
-    .controls-hint {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .btn-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
     }
 
     @media (max-width: 520px) {
@@ -224,12 +230,6 @@
       .hud-btn {
         padding: 4px 7px;
         font-size: 10px;
-      }
-      .controls-hint {
-        display: none;
-      }
-      .footer-controls {
-        justify-content: center;
       }
     }
   </style>
@@ -257,15 +257,6 @@
     <main class="stage-wrap" id="stageWrap">
       <canvas id="gameCanvas" aria-label="WIREFRAME BLOCK Game Canvas"></canvas>
     </main>
-
-    <!-- Bottom Controls -->
-    <footer class="footer-controls">
-      <span class="controls-hint">MOUSE / TOUCH DRAG / A-D / ARROWS &bull; SPACE TO LAUNCH</span>
-      <div class="btn-row">
-        <button id="pauseBtn" class="hud-btn" type="button">PAUSE</button>
-        <button id="retryBtn" class="hud-btn" type="button">RETRY</button>
-      </div>
-    </footer>
   </div>
 
   <script>
@@ -326,8 +317,6 @@
       const hudLives = document.getElementById("hudLives");
       const hudPaddle = document.getElementById("hudPaddle");
       const soundToggle = document.getElementById("soundToggle");
-      const pauseBtn = document.getElementById("pauseBtn");
-      const retryBtn = document.getElementById("retryBtn");
 
       let displayScale = 1;
       let dpr = 1;
@@ -474,7 +463,13 @@
       let gameOverLock = false;
       let shakeTime = 0;
       let shakeMag = 0;
-      let screenFlash = 0;
+
+      // Track last rendered HUD values to avoid unnecessary DOM writes / reflows
+      let lastHudScore = null;
+      let lastHudHigh = null;
+      let lastHudLevel = null;
+      let lastHudLives = null;
+      let lastDisplayedPaddleW = null;
 
       try {
         highScore = parseInt(localStorage.getItem(HIGH_SCORE_KEY) || "0", 10) || 0;
@@ -506,12 +501,31 @@
       const keys = { left: false, right: false };
 
       function updateHUD() {
-        hudScore.textContent = String(score).padStart(5, "0");
-        hudHigh.textContent = String(highScore).padStart(5, "0");
-        hudLevel.textContent = String(level).padStart(2, "0");
-        hudLives.textContent = String(lives);
-        hudPaddle.textContent = `${Math.round(paddle.w)}PX`;
-        pauseBtn.textContent = state === "PAUSED" ? "RESUME" : "PAUSE";
+        const scoreStr = String(score).padStart(5, "0");
+        if (scoreStr !== lastHudScore) {
+          hudScore.textContent = scoreStr;
+          lastHudScore = scoreStr;
+        }
+        const highStr = String(highScore).padStart(5, "0");
+        if (highStr !== lastHudHigh) {
+          hudHigh.textContent = highStr;
+          lastHudHigh = highStr;
+        }
+        const levelStr = String(level).padStart(2, "0");
+        if (levelStr !== lastHudLevel) {
+          hudLevel.textContent = levelStr;
+          lastHudLevel = levelStr;
+        }
+        const livesStr = String(lives);
+        if (livesStr !== lastHudLives) {
+          hudLives.textContent = livesStr;
+          lastHudLives = livesStr;
+        }
+        const currentPaddleW = Math.round(paddle.w);
+        if (currentPaddleW !== lastDisplayedPaddleW) {
+          hudPaddle.textContent = `${currentPaddleW}PX`;
+          lastDisplayedPaddleW = currentPaddleW;
+        }
       }
 
       function addScore(pts) {
@@ -635,7 +649,7 @@
             });
           }
         } else if (mode === 1) {
-          // (2) Expanding shockwave ring + flash
+          // (2) Expanding shockwave ring + localized block flash (no full-screen flash)
           effects.push({
             kind: "shockwave",
             x: cx,
@@ -648,7 +662,6 @@
             life: 0.36,
             maxLife: 0.36,
           });
-          screenFlash = Math.min(0.18, screenFlash + 0.09);
         } else {
           // (3) Shrinking / imploding spinning square debris
           const pieces = 5;
@@ -745,7 +758,7 @@
         } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
           keys.right = true;
           paddle.targetX = null;
-        } else if (e.code === "Space") {
+        } else if (e.code === "Space" || e.key === "Enter") {
           e.preventDefault();
           if (!e.repeat) {
             handlePrimaryAction();
@@ -772,18 +785,6 @@
         audio.toggle();
       });
 
-      pauseBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        audio.unlock();
-        togglePause();
-      });
-
-      retryBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        audio.unlock();
-        startNewGame();
-      });
-
       /* =====================================================================
          7. SIMULATION UPDATE
       ===================================================================== */
@@ -802,9 +803,6 @@
 
         if (shakeTime > 0) {
           shakeTime = Math.max(0, shakeTime - dt);
-        }
-        if (screenFlash > 0) {
-          screenFlash = Math.max(0, screenFlash - dt * 1.8);
         }
         if (paddle.hitFlash > 0) {
           paddle.hitFlash = Math.max(0, paddle.hitFlash - dt * 4);
@@ -1082,18 +1080,25 @@
         ctx.save();
         ctx.strokeStyle = "#e8ffff";
         ctx.shadowColor = "#00f6ff";
-        ctx.shadowBlur = 14;
+        ctx.shadowBlur = 10;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.fillStyle = "rgba(0, 246, 255, 0.25)";
-        ctx.fill();
+        // Inner crosshair glint
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(ball.x - 3, ball.y);
+        ctx.lineTo(ball.x + 3, ball.y);
+        ctx.moveTo(ball.x, ball.y - 3);
+        ctx.lineTo(ball.x, ball.y + 3);
+        ctx.stroke();
         ctx.restore();
       }
 
       function drawEffects() {
+        // Draw effects strictly scoped with save/restore so shadowBlur/alpha never bleed
         for (let i = 0; i < effects.length; i++) {
           const fx = effects[i];
           const alpha = Math.max(0, fx.life / fx.maxLife);
@@ -1101,7 +1106,7 @@
           ctx.globalAlpha = alpha;
           ctx.strokeStyle = fx.color;
           ctx.shadowColor = fx.color;
-          ctx.shadowBlur = 10;
+          ctx.shadowBlur = 8;
 
           if (fx.kind === "shard") {
             ctx.translate(fx.x, fx.y);
@@ -1112,6 +1117,15 @@
             ctx.lineTo(fx.len / 2, 0);
             ctx.stroke();
           } else if (fx.kind === "shockwave") {
+            // Localized flash inside the destroyed block footprint only
+            if (alpha > 0.65) {
+              ctx.save();
+              ctx.fillStyle = fx.color;
+              ctx.globalAlpha = (alpha - 0.65) * 0.9;
+              ctx.shadowBlur = 0;
+              ctx.fillRect(fx.x - fx.w / 2, fx.y - fx.h / 2, fx.w, fx.h);
+              ctx.restore();
+            }
             ctx.lineWidth = 2.2 * alpha + 0.6;
             ctx.beginPath();
             ctx.arc(fx.x, fx.y, fx.radius, 0, Math.PI * 2);
@@ -1130,6 +1144,8 @@
             ctx.lineWidth = 1.5;
             ctx.strokeRect(-sz / 2, -sz / 2, sz, sz);
           }
+          ctx.shadowBlur = 0;
+          ctx.globalAlpha = 1;
           ctx.restore();
         }
       }
@@ -1186,11 +1202,6 @@
         drawPaddle();
         drawBallAndTrail();
         drawEffects();
-
-        if (screenFlash > 0.01) {
-          ctx.fillStyle = `rgba(0, 246, 255, ${screenFlash.toFixed(3)})`;
-          ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
-        }
 
         if (state === "TITLE") {
           drawCenteredBanner("WIREFRAME BLOCK", "TAP / CLICK / SPACE TO START", "#00f6ff");
